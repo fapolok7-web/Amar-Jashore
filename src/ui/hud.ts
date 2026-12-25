@@ -1,4 +1,5 @@
 import type { Point2D } from '../world/projection';
+import { usesTouch } from './phoneView';
 import { icon } from './icons';
 import { MAP_COLORS, drawCar, drawPin, drawShopBadge, type MapPainter } from './mapStyle';
 import { nearestShop, type RepairShop } from '../world/repairShops';
@@ -27,12 +28,15 @@ export interface HudUpdateParams {
   parcelsPct: number | null;
   discoveredText: string | null;
   nearbyPlaceName: string | null;
+  flight?: { altitude: number; lever: number; climb: number; warning: string | null } | null;
 }
 
 export interface TouchInputState {
   throttle: number;
   steer: number;
   brake: boolean;
+  /** Aircraft stick: +1 climbs, -1 dives. */
+  pitch: number;
 }
 
 const MAP_SIZE = 200; // CSS pixels
@@ -53,7 +57,7 @@ function dialArc(radius: number): string {
 
 /** Tick marks and numbers for a dial that ends at the vehicle's top speed. */
 function dialScale(max: number): string {
-  const step = max > 200 ? 25 : max > 130 ? 20 : 10;
+  const step = max > 400 ? 100 : max > 200 ? 25 : max > 130 ? 20 : 10;
   let marks = '';
   for (let speed = 0; speed <= max; speed += step) {
     const share = speed / max;
@@ -75,7 +79,6 @@ function write(element: HTMLElement, text: string): void {
 }
 
 /** Driven with fingers: phones and tablets, not a laptop that merely has a touchscreen. */
-export const isTouchDevice = (): boolean => window.matchMedia('(pointer: coarse)').matches;
 
 export class GameHud {
   readonly root: HTMLElement;
@@ -116,10 +119,12 @@ export class GameHud {
   private readonly steerButtonsWrap: HTMLElement;
   private readonly steerPadWrap: HTMLElement;
 
+  private readonly flightEls: Record<'alt' | 'climb' | 'power' | 'fill' | 'warning', HTMLElement>;
   private lastMapTime = -Infinity;
   private lastMapState?: HudUpdateParams;
   private readonly places: WorldPlace[];
-  readonly touchInput: TouchInputState = { throttle: 0, steer: 0, brake: false };
+  readonly touchInput: TouchInputState = { throttle: 0, steer: 0, brake: false, pitch: 0 };
+  private flying = false;
   private lang: Language = 'en';
   private cameraMode = 0;
   private camToastTimer: number | null = null;
@@ -160,11 +165,17 @@ export class GameHud {
           <button class="hud-repair hidden" id="hud-repair">
             ${icon('wrench')}<span id="hud-repair-label"></span><span id="hud-repair-dist"></span><kbd>R</kbd>
           </button>
+          <div class="repair-tap" aria-hidden="true">${icon('tap')}<span id="hud-repair-tap"></span></div>
         </div>
       </div>
 
       <div class="hud-top-center">
         <div class="hud-card hud-timer" id="hud-timer">00:00</div>
+        <div class="hud-card hud-flight">
+          <span><small id="hud-alt-label"></small><b id="hud-alt">0 m</b><i id="hud-climb"></i></span>
+          <span><small id="hud-power-label"></small><b id="hud-power">0%</b><em><u id="hud-power-fill"></u></em></span>
+        </div>
+        <div class="hud-flight-warning hidden" id="hud-flight-warning"></div>
         <div class="hud-area-badge hidden" id="hud-area-badge"></div>
       </div>
 
@@ -216,6 +227,7 @@ export class GameHud {
           <div class="touch-steer-pad hidden" id="touch-steer-pad">
             <div class="steer-track"><div class="steer-knob" id="steer-knob"></div></div>
           </div>
+          <div class="touch-stick" id="touch-stick" aria-label="Flight stick"><i></i><div class="steer-knob" id="stick-knob"></div></div>
         </div>
         <div class="touch-right">
           <button class="touch-btn touch-brake" id="touch-brake"><i></i><span></span></button>
@@ -264,6 +276,9 @@ export class GameHud {
     this.root.querySelector('#hud-btn-cam')?.addEventListener('click', callbacks.onCamera);
     this.root.querySelector('#hud-btn-horn')?.addEventListener('click', callbacks.onHorn);
     this.root.querySelector('#hud-minimap-wrap')?.addEventListener('click', callbacks.onMap);
+
+    const part = (id: string) => this.root.querySelector<HTMLElement>(`#hud-${id}`)!;
+    this.flightEls = { alt: part('alt'), climb: part('climb'), power: part('power'), fill: part('power-fill'), warning: part('flight-warning') };
 
     this.bindTouchControls();
   }
@@ -324,6 +339,40 @@ export class GameHud {
     pad.addEventListener('pointerup', endPad);
     pad.addEventListener('pointercancel', endPad);
 
+    // Flight stick: up climbs, sideways turns
+    const stick = el('#touch-stick');
+    const stickKnob = el('#stick-knob');
+    let stickFinger: number | null = null;
+    const tilt = (e: PointerEvent) => {
+      const rect = stick.getBoundingClientRect();
+      const reach = rect.width * 0.36;
+      let dx = (e.clientX - rect.left - rect.width / 2) / reach;
+      let dy = (e.clientY - rect.top - rect.height / 2) / reach;
+      const far = Math.max(1, Math.hypot(dx, dy));
+      dx /= far;
+      dy /= far;
+      stickKnob.style.transform = `translate(${dx * reach}px, ${dy * reach}px)`;
+      // A small dead zone, so a plain turn does not also climb
+      const ease = (value: number) => Math.sign(value) * Math.max(0, Math.abs(value) - 0.14) / 0.86;
+      this.touchInput.steer = -ease(dx);
+      this.touchInput.pitch = -ease(dy);
+    };
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (stickFinger !== null) return;
+      stickFinger = e.pointerId;
+      stick.setPointerCapture(e.pointerId);
+      tilt(e);
+    });
+    stick.addEventListener('pointermove', (e) => { if (e.pointerId === stickFinger) tilt(e); });
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== stickFinger) return;
+      stickFinger = null;
+      stickKnob.style.transform = '';
+      this.touchInput.steer = this.touchInput.pitch = 0;
+    };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) stick.addEventListener(type, release);
+
     const updatePad = (clientX: number) => {
       const rect = pad.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
@@ -335,13 +384,24 @@ export class GameHud {
     };
   }
 
+  /** Swaps the steering for a flight stick and shows the height and engine lever. */
+  setFlying(flying: boolean): void {
+    this.flying = flying;
+    this.root.querySelector('#hud-health-label')!.textContent = flying ? t(this.lang).jetHealth : t(this.lang).health;
+    this.root.classList.toggle('flying', flying);
+    const strings = t(this.lang);
+    this.root.querySelector('#hud-repair-label')!.textContent = flying ? strings.toRunway : strings.repairShop;
+    this.root.querySelector('#hud-alt-label')!.textContent = strings.altitude;
+    this.root.querySelector('#hud-power-label')!.textContent = strings.enginePower;
+    if (flying) write(this.repairDistEl, '');
+  }
+
   configure(lang: Language, controlType: ControlType): void {
     this.lang = lang;
     const strings = t(lang);
     this.speedUnitEl.textContent = strings.speedUnit;
     this.offRoadEl.textContent = strings.offRoad;
-    this.root.querySelector('#hud-health-label')!.textContent = strings.health;
-    this.root.querySelector('#hud-repair-label')!.textContent = strings.repairShop;
+    this.setFlying(this.flying);
     this.minimapExpandEl.title = strings.expandMap;
     for (const [id, label] of [['map', `${strings.fullMap} (M)`], ['horn', `${strings.horn} (H)`], ['pause', `${strings.pause} (Esc)`]]) {
       const button = this.root.querySelector<HTMLElement>(`#hud-btn-${id}`)!;
@@ -351,7 +411,8 @@ export class GameHud {
     this.setCameraMode(this.cameraMode, false);
 
     // A laptop with a touchscreen still drives with its keyboard, so only a finger-first device gets the pedals
-    const touch = isTouchDevice() || window.innerWidth <= 900;
+    const touch = usesTouch();
+    this.root.querySelector('#hud-repair-tap')!.textContent = strings.tapHere;
     this.touchWrap.classList.toggle('hidden', !touch);
     this.root.classList.toggle('touch', touch);
     this.root.querySelector('#touch-brake span')!.textContent = strings.brakePedal;
@@ -402,6 +463,7 @@ export class GameHud {
     this.touchInput.throttle = 0;
     this.touchInput.steer = 0;
     this.touchInput.brake = false;
+    this.touchInput.pitch = 0;
     if (this.camToastTimer !== null) {
       window.clearTimeout(this.camToastTimer);
       this.camToastTimer = null;
@@ -431,8 +493,18 @@ export class GameHud {
     write(this.healthValueEl, `${Math.ceil(p.healthPct)}%`);
     fill(this.healthFillEl, p.healthPct);
     this.healthEl.classList.toggle('critical', p.healthPct <= 25);
-    this.repairEl.classList.toggle('hidden', p.healthPct >= 100);
-    if (p.healthPct < 100) {
+    this.healthEl.classList.toggle('wrecked', p.healthPct <= 0 && !this.flying);
+    this.repairEl.classList.toggle('hidden', p.healthPct >= 100 && !this.flying);
+    if (p.flight) {
+      const { altitude, lever, climb, warning } = p.flight;
+      write(this.flightEls.alt, `${Math.round(altitude)} m`);
+      write(this.flightEls.climb, climb > 2 ? '▲' : climb < -2 ? '▼' : '');
+      write(this.flightEls.power, `${Math.round(lever * 100)}%`);
+      this.flightEls.fill.style.transform = `scaleX(${lever.toFixed(2)})`;
+      write(this.flightEls.warning, warning ?? '');
+    }
+    this.flightEls.warning.classList.toggle('hidden', !p.flight?.warning);
+    if (p.healthPct < 100 && !this.flying) {
       const { spot } = nearestShop(this.shops, p.playerX, p.playerZ);
       const away = Math.hypot(spot.x - p.playerX, spot.z - p.playerZ);
       write(this.repairDistEl, away >= 1000 ? `${(away / 1000).toFixed(1)} km` : `${Math.round(away / 10) * 10} m`);
@@ -509,7 +581,7 @@ export class GameHud {
     const size = this.minimapCanvas.width;
     const half = size * 0.5;
     // Look further ahead the faster the car goes
-    this.mapRange += (210 + Math.min(230, Math.abs(p.speedKmh) * 2.1) - this.mapRange) * 0.12;
+    this.mapRange += (210 + Math.min(230, Math.abs(p.speedKmh) * 2.1) + (p.flight ? 160 + p.flight.altitude * 0.5 : 0) - this.mapRange) * 0.12;
     const scale = half / this.mapRange;
 
     ctx.fillStyle = MAP_COLORS.land;
@@ -550,6 +622,30 @@ export class GameHud {
         y = half + (y - half) / away * rim;
       }
       drawShopBadge(ctx, x, y, 8.5 * MAP_DENSITY);
+    }
+
+    // A jet always sees at the rim which way its runway lies
+    if (this.flying && this.painter.runway) {
+      const { a, b } = this.painter.runway;
+      const [cos, sin] = [Math.cos(p.playerHeading), Math.sin(p.playerHeading)];
+      const [dx, dz] = [((a.x + b.x) / 2 - p.playerX) * scale, ((a.z + b.z) / 2 - p.playerZ) * scale];
+      const [x, y] = [dx * cos - dz * sin, half * 0.24 + dx * sin + dz * cos];
+      const away = Math.hypot(x, y);
+      const rim = half - 14 * MAP_DENSITY;
+      if (away > rim) {
+        ctx.save();
+        ctx.translate(half + x / away * rim, half + y / away * rim);
+        ctx.fillStyle = MAP_COLORS.route;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9 * MAP_DENSITY, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.rotate(p.playerHeading - Math.atan2(-(b.x - a.x), -(b.z - a.z)));
+        ctx.fillStyle = MAP_COLORS.casing;
+        ctx.fillRect(-2.6 * MAP_DENSITY, -6 * MAP_DENSITY, 5.2 * MAP_DENSITY, 12 * MAP_DENSITY);
+        ctx.fillStyle = '#ffffff';
+        for (const at of [-4.2, -0.8, 2.6]) ctx.fillRect(-0.5 * MAP_DENSITY, at * MAP_DENSITY, MAP_DENSITY, 1.9 * MAP_DENSITY);
+        ctx.restore();
+      }
     }
 
     if (p.targetX !== null && p.targetZ !== null) {

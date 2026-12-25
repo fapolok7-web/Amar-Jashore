@@ -57,6 +57,23 @@
       ],
       "wheelsByShape": true,
       "baked": "/assets/models/baked/torino_byd.bin"
+    },
+    "mig_29": {
+      "url": "/assets/models/mig_29.glb",
+      "rotationYDeg": 90,
+      "scaleMultiplier": 1.0,
+      "yOffset": 0.02,
+      "glassMaterials": [
+        "Glass"
+      ],
+      "moving": {
+        "object_16": "gear",
+        "object_14": "bays",
+        "object_18": "gearlamps",
+        "object_6": "canopy"
+      },
+      "maxTexture": 2048,
+      "baked": "/assets/models/baked/mig_29.bin"
     }
   }
 }

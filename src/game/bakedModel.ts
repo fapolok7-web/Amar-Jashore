@@ -40,21 +40,24 @@ interface Header {
 }
 
 /** Pictures only read as colour can be slightly lossy; everything else (bumps, roughness, cut-outs) stays exact. */
-async function shrinkImage(url: string, exact: boolean): Promise<Blob> {
+async function shrinkImage(url: string, exact: boolean, limit = Infinity): Promise<Blob> {
   const original = await (await fetch(url)).blob();
   const bitmap = await createImageBitmap(original, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
+  const share = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.round(bitmap.width * share);
+  canvas.height = Math.round(bitmap.height * share);
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(bitmap, 0, 0);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return original;
   const smaller = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', exact ? 1 : 0.94));
   return smaller && smaller.type === 'image/webp' && smaller.size < original.size ? smaller : original;
 }
 
-export async function encodeModel(model: PreparedModel, key: string): Promise<Blob> {
+/** `maxTexture` is the largest side of a colour picture; bump and roughness pictures get half of it. */
+export async function encodeModel(model: PreparedModel, key: string, maxTexture = Infinity): Promise<Blob> {
   const meta: Record<string, Record<string, any>> = { geometries: {}, materials: {}, textures: {}, images: {}, shapes: {} };
   const chunks: BlobPart[] = [];
   const push = (bytes: Uint8Array) => { chunks.push(bytes as Uint8Array<ArrayBuffer>); };
@@ -104,7 +107,7 @@ export async function encodeModel(model: PreparedModel, key: string): Promise<Bl
   }
   const images: Header['images'] = [];
   for (const [url, id] of firstImage) {
-    const picture = await shrinkImage(url, exact.has(id));
+    const picture = await shrinkImage(url, exact.has(id) && maxTexture === Infinity, exact.has(id) ? maxTexture / 2 : maxTexture);
     images.push({ uuid: id, type: picture.type, bytes: picture.size });
     chunks.push(picture);
   }

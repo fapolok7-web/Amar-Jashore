@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Point2D } from '../world/projection';
 import type { TrafficRoad } from '../world/roads';
@@ -7,6 +8,7 @@ import type { GraphicsQuality } from '../store/save';
 import { createVehicleMesh, getVehicleSpec, vehicleContactShadow } from './vehicle';
 import type { StreetSignals } from '../world/streets';
 import type { PhysicsWorld } from './physics';
+import { dentGeometry, type Shape } from './carDamage';
 import { ARMY_KINDS, makeArmyVehicle, type ArmyKind } from './armyVehicles';
 import { inCantonment } from './cantonment';
 
@@ -41,7 +43,26 @@ interface TrafficAgent {
   shoveYaw: number;
   stunned: number;
   blockedFor: number;
+  /** Sideways shift from the lane, to get around a wreck. */
+  dodge: number;
+  /** Bodywork of its own, once it has been dented. */
+  shapes?: Map<THREE.Mesh, Shape | undefined>;
+  wreck?: Wreck;
 }
+
+/** A vehicle that was hit too hard to drive on. It flies, slides and spins, and then lies where it stopped. */
+interface Wreck {
+  vx: number; vy: number; vz: number;
+  spin: number;
+  /** Height above the road, lean to the side and the lean it will come to rest in. */
+  y: number; roll: number; rollTo: number;
+  age: number;
+  smoke: number;
+}
+
+/** A blow that changes a vehicle's speed by more than this (m/s) leaves it broken down. */
+const WRECKED_BY = 4.5;
+const MAX_WRECKS = 6;
 
 /** Half width, half length, half height and mass (tonnes) used for collisions. */
 const FOOTPRINT: Record<Kind, [number, number, number, number]> = {
@@ -267,6 +288,11 @@ export class TrafficManager {
   private count = 12;
   private nextKind = 0;
   private physics?: PhysicsWorld;
+  /** Pieces fly: a place, the speed they leave with, how hard the blow was (m/s) and the paint's colour. */
+  onBreak: (x: number, y: number, z: number, vx: number, vz: number, force: number, tint: number) => void = () => {};
+  onSmoke: (x: number, y: number, z: number) => void = () => {};
+  /** A struck vehicle ran into something else. */
+  onCrash: (force: number, mass: number) => void = () => {};
 
   /** Gives every traffic vehicle a solid body the player can collide with. */
   attachPhysics(physics: PhysicsWorld): void {
@@ -322,6 +348,8 @@ export class TrafficManager {
     this.group.remove(agent.mesh);
     if (agent.body) this.physics?.removeMover(agent.body);
     agent.body = undefined;
+    for (const mesh of agent.shapes?.keys() ?? []) mesh.geometry.dispose();
+    agent.shapes = undefined;
   }
 
   reset(): void {
@@ -380,7 +408,7 @@ export class TrafficManager {
     // The garrison keeps its roads busier than the town does
     const limit = inCantonment(x, z) ? this.count + 4 : this.count;
     for (const point of candidates) {
-      if (this.agents.length >= limit) break;
+      if (this.agents.reduce((n, agent) => n + (agent.wreck ? 0 : 1), 0) >= limit) break;
       if (this.agents.some(({ mesh }) => Math.hypot(mesh.position.x - point.x, mesh.position.z - point.z) < 19)) continue;
       const index = this.nextKind++;
       let kind: Kind = kinds[index % kinds.length];
@@ -400,7 +428,7 @@ export class TrafficManager {
         minRoadWidth: kind === 'bus' || kind === 'truck' ? 6.3 : kind === 'van' ? 5.0 : 0,
         halfW: FOOTPRINT[kind][0], height: FOOTPRINT[kind][2] * 2, halfL: FOOTPRINT[kind][1], mass: FOOTPRINT[kind][3],
         body: this.physics?.createMover(FOOTPRINT[kind][0], FOOTPRINT[kind][2], FOOTPRINT[kind][1]),
-        shoveX: 0, shoveZ: 0, shoveVx: 0, shoveVz: 0, shoveYaw: 0, stunned: 0, blockedFor: 0,
+        shoveX: 0, shoveZ: 0, shoveVx: 0, shoveVz: 0, shoveYaw: 0, stunned: 0, blockedFor: 0, dodge: 0,
       });
       this.place(this.agents[this.agents.length - 1], 0, true);
     }
@@ -437,7 +465,7 @@ export class TrafficManager {
   private place(agent: TrafficAgent, dt: number, snap: boolean): void {
     const { corridor, mesh, direction, body } = agent;
     const pose = poseAt(corridor, agent.distance);
-    const lane = Math.min(2.55, corridor.width * 0.22) * direction;
+    const lane = (Math.min(2.55, corridor.width * 0.22) + agent.dodge) * direction;
     const laneX = pose.x + pose.dz * lane;
     const laneZ = pose.z - pose.dx * lane;
     const yaw = Math.atan2(-pose.dx * direction, -pose.dz * direction) + agent.shoveYaw;
@@ -472,6 +500,7 @@ export class TrafficManager {
   reportPlayerHit(
     x: number, z: number, heading: number, halfW: number, halfL: number,
     velocity: { x: number; z: number }, impact: number,
+    blow: { x: number; z: number; dirX: number; dirZ: number } | null = null, playerMass = 1.9,
   ): { mass: number } | null {
     let struck: TrafficAgent | undefined;
     let best = 0.55;
@@ -489,6 +518,19 @@ export class TrafficManager {
     const length = Math.hypot(dx, dz) || 1;
     dx = dx / length * 0.6 + velocity.x / (Math.hypot(velocity.x, velocity.z) || 1) * 0.4;
     dz = dz / length * 0.6 + velocity.z / (Math.hypot(velocity.x, velocity.z) || 1) * 0.4;
+    if (blow && impact > 1.6) {
+      const gained = Math.min(17, impact * 1.2 * playerMass / (playerMass + struck.mass));
+      // Mostly the way the bumper pushed, partly the way the car was going
+      const pace = Math.hypot(velocity.x, velocity.z) || 1;
+      const [px, pz] = [blow.dirX * 0.75 + velocity.x / pace * 0.25, blow.dirZ * 0.75 + velocity.z / pace * 0.25];
+      const size = Math.hypot(px, pz) || 1;
+      this.damageAgent(struck, blow.x, blow.z, blow.dirX, blow.dirZ, impact);
+      if (gained > WRECKED_BY || struck.wreck) {
+        this.knock(struck, px / size * gained, pz / size * gained, blow.x, blow.z);
+        return struck;
+      }
+    }
+    if (struck.wreck) return struck;
     const push = Math.min(9, impact * 1.7 / (1 + struck.mass));
     struck.shoveVx += dx * push;
     struck.shoveVz += dz * push;
@@ -496,6 +538,127 @@ export class TrafficManager {
     struck.stunned = 2.6;
     struck.currentSpeed = 0;
     return struck;
+  }
+
+  /** Dents a vehicle where it was struck. Its bodywork is shared with others of its kind until then. */
+  private damageAgent(agent: TrafficAgent, x: number, z: number, dirX: number, dirZ: number, force: number): void {
+    const { mesh } = agent;
+    const [sin, cos] = [Math.sin(mesh.rotation.y), Math.cos(mesh.rotation.y)];
+    const [dx, dz] = [x - mesh.position.x, z - mesh.position.z];
+    const spot = {
+      x: THREE.MathUtils.clamp(dx * cos - dz * sin, -agent.halfW, agent.halfW),
+      z: THREE.MathUtils.clamp(dx * sin + dz * cos, -agent.halfL, agent.halfL),
+      inX: dirX * cos - dirZ * sin, inZ: dirX * sin + dirZ * cos,
+    };
+    let tint = 0x8b9094;
+    if (!agent.shapes) {
+      agent.shapes = new Map();
+      for (const part of mesh.children) {
+        if (!(part instanceof THREE.Mesh) || (part.material as THREE.Material).transparent) continue;
+        // Big flat panels have no points in the middle that could give way, so they get some first
+        const count = (part.geometry.index ?? part.geometry.getAttribute('position')).count;
+        part.geometry = count < 9000 ? finer.modify(part.geometry) : part.geometry.clone();
+        agent.shapes.set(part, undefined);
+      }
+    }
+    for (const [part, shape] of agent.shapes) {
+      agent.shapes.set(part, dentGeometry(part.geometry, spot, force * 1.5, Math.min(0.8, agent.height * 0.4), shape));
+      const paint = (part.material as THREE.MeshStandardMaterial).color;
+      if (paint && tint === 0x8b9094) tint = paint.getHex();
+    }
+    this.onBreak(x, mesh.position.y + 0.45, z, dirX * force * 0.6, dirZ * force * 0.6, force, tint);
+  }
+
+  /** Sends a vehicle flying; from now on it is a wreck. */
+  private knock(agent: TrafficAgent, vx: number, vz: number, x: number, z: number): void {
+    const { mesh } = agent;
+    const speed = Math.hypot(vx, vz);
+    const turn = ((z - mesh.position.z) * vx - (x - mesh.position.x) * vz) / (agent.halfL * agent.halfL * 0.6 + 0.6);
+    const wreck = agent.wreck ??= { vx: 0, vy: 0, vz: 0, spin: 0, y: 0, roll: 0, rollTo: 0, age: 0, smoke: 0 };
+    wreck.vx += vx;
+    wreck.vz += vz;
+    wreck.spin = THREE.MathUtils.clamp(wreck.spin + turn, -5, 5);
+    // The light ones leave the ground and may end up on their side
+    const light = agent.mass < 0.8;
+    if (speed > 4) wreck.vy = Math.max(wreck.vy, Math.min(light ? 5 : agent.mass < 3 ? 3 : 0.8, speed * (light ? 0.32 : 0.24)));
+    const across = vx * Math.cos(mesh.rotation.y) - vz * Math.sin(mesh.rotation.y);
+    if (light && speed > 6 && !wreck.rollTo) wreck.rollTo = (across > 0 ? -1 : 1) * (Math.PI / 2 - 0.08);
+    agent.stunned = 0;
+    agent.currentSpeed = 0;
+    const wrecks = this.agents.filter((other) => other.wreck);
+    if (wrecks.length > MAX_WRECKS) {
+      const oldest = wrecks.reduce((a, b) => (b.wreck!.age > a.wreck!.age ? b : a));
+      if (oldest !== agent) {
+        oldest.wreck!.age = Infinity; // cleared away by the next update
+      }
+    }
+  }
+
+  private updateWreck(agent: TrafficAgent, wreck: Wreck, dt: number): void {
+    const { mesh, body } = agent;
+    wreck.age += dt;
+    const pace = Math.hypot(wreck.vx, wreck.vz);
+    if (pace > 0.05 && dt > 0) {
+      const [dx, dz] = [wreck.vx / pace, wreck.vz / pace];
+      const along = Math.abs(dx * Math.sin(mesh.rotation.y) + dz * Math.cos(mesh.rotation.y));
+      const reach = agent.halfL * along + agent.halfW * Math.sqrt(1 - along * along);
+      const hit = this.physics && body && this.physics.world.castRayAndGetNormal(
+        new this.physics.rapier.Ray({ x: mesh.position.x, y: 0.7, z: mesh.position.z }, { x: dx, y: 0, z: dz }),
+        reach + pace * dt, false, undefined, undefined, undefined, body);
+      if (hit) {
+        const other = this.agents.find((candidate) => candidate !== agent && candidate.body?.handle === hit.collider.parent()?.handle);
+        const into = -(wreck.vx * hit.normal.x + wreck.vz * hit.normal.z);
+        if (into > 0.3) {
+          const [x, z] = [mesh.position.x + dx * reach, mesh.position.z + dz * reach];
+          if (into > 2) {
+            this.damageAgent(agent, x, z, hit.normal.x, hit.normal.z, into);
+            this.onCrash(into, other?.mass ?? agent.mass);
+          }
+          const share = other ? agent.mass / (agent.mass + other.mass) : 0;
+          if (other && into > 2) {
+            this.damageAgent(other, x, z, -hit.normal.x, -hit.normal.z, into);
+            if (into * share > 2.2 || other.wreck) this.knock(other, -hit.normal.x * into * share * 1.2, -hit.normal.z * into * share * 1.2, x, z);
+            else other.stunned = 2.6;
+          }
+          const back = into * (other ? 1.15 - share : 1.25);
+          wreck.vx += hit.normal.x * back;
+          wreck.vz += hit.normal.z * back;
+          wreck.spin *= -0.5;
+        }
+      }
+      // Skids on its tyres or its side, not while it is in the air
+      const kept = wreck.y > 0.02 ? 1 : Math.max(0, 1 - (agent.mass < 0.8 ? 14 : 9.5) * dt / Math.max(pace, 0.01));
+      wreck.vx *= kept;
+      wreck.vz *= kept;
+    } else wreck.vx = wreck.vz = 0;
+    if (wreck.y > 0 || wreck.vy > 0) {
+      wreck.vy -= 9.8 * dt;
+      wreck.y = Math.max(0, wreck.y + wreck.vy * dt);
+      if (wreck.y === 0) wreck.vy = wreck.vy < -2.5 ? wreck.vy * -0.25 : 0;
+    } else wreck.spin *= Math.exp(-2.6 * dt);
+    wreck.roll += (wreck.rollTo - wreck.roll) * (1 - Math.exp(-5 * dt));
+    mesh.position.x += wreck.vx * dt;
+    mesh.position.z += wreck.vz * dt;
+    // Lying on its side it rests on the panel, not on its middle
+    mesh.position.y = agent.corridor.elevation + wreck.y + Math.abs(Math.sin(wreck.roll)) * agent.halfW;
+    mesh.rotation.y += wreck.spin * dt;
+    mesh.rotation.z = wreck.roll + (wreck.rollTo ? 0 : Math.min(0.22, wreck.y * 0.3) * Math.sign(wreck.spin || 1));
+    // The painted shadow belongs flat under it
+    for (const part of mesh.children) if (part instanceof THREE.Mesh && (part.material as THREE.Material).transparent) part.visible = Math.abs(mesh.rotation.z) < 0.05 && wreck.y < 0.05;
+    if (body) {
+      const half = mesh.rotation.y * 0.5;
+      body.setTranslation({ x: mesh.position.x, y: 0, z: mesh.position.z }, true);
+      body.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
+      body.setLinvel({ x: wreck.vx, y: 0, z: wreck.vz }, true);
+    }
+    if (wreck.age < 22 && agent.mass > 0.4) {
+      wreck.smoke += dt * (wreck.age < 8 ? 3.5 : 1.8);
+      if (wreck.smoke > 1) {
+        wreck.smoke = 0;
+        const nose = wreck.rollTo ? 0 : agent.halfL * 0.75;
+        this.onSmoke(mesh.position.x - Math.sin(mesh.rotation.y) * nose, mesh.position.y + 0.8, mesh.position.z - Math.cos(mesh.rotation.y) * nose);
+      }
+    }
   }
 
   /** A tall vehicle queueing right behind the player would fill the screen: leave it out while it stands before the lens. */
@@ -521,7 +684,11 @@ export class TrafficManager {
       this.spawnDelay = 1.2;
       this.agents = this.agents.filter((agent) => {
         const { x, z } = agent.mesh.position;
-        if (Math.hypot(x - playerX, z - playerZ) <= 218) return true;
+        const far = Math.hypot(x - playerX, z - playerZ);
+        const ahead = -(x - playerX) * Math.sin(heading) - (z - playerZ) * Math.cos(heading);
+        // A wreck is towed off once nobody is looking
+        const gone = agent.wreck && ((agent.wreck.age > 45 && (far > 110 || (ahead < 0 && far > 40))) || agent.wreck.age === Infinity);
+        if (far <= 218 && !gone) return true;
         this.release(agent);
         return false;
       });
@@ -530,6 +697,10 @@ export class TrafficManager {
     for (let index = this.agents.length - 1; index >= 0; index--) {
       const agent = this.agents[index];
       const { mesh, corridor } = agent;
+      if (agent.wreck) {
+        this.updateWreck(agent, agent.wreck, dt);
+        continue;
+      }
       const before = poseAt(corridor, agent.distance);
       const fx = before.dx * agent.direction;
       const fz = before.dz * agent.direction;
@@ -572,14 +743,46 @@ export class TrafficManager {
         if (limit < 0.5) obstructed = true;
         desiredSpeed = Math.min(desiredSpeed, limit);
       };
-      if (agent.blockedFor < 7) {
-        for (const other of this.agents) {
-          if (other !== agent) yieldTo(other.mesh.position.x, other.mesh.position.z, other.halfL, other.halfW);
+      let aside = 0;
+      let shut = false;
+      for (const other of this.agents) {
+        if (other === agent) continue;
+        const { x, z } = other.mesh.position;
+        if (!other.wreck) {
+          if (agent.blockedFor < 7) yieldTo(x, z, other.halfL, other.halfW);
+          continue;
         }
+        // Around a wreck, on whichever side the road leaves room
+        const along = Math.abs(Math.cos(other.mesh.rotation.y - Math.atan2(-fx, -fz)));
+        const wide = other.halfW * along + other.halfL * Math.sqrt(1 - along * along);
+        const long = other.halfL * along + other.halfW * Math.sqrt(1 - along * along);
+        const [dx, dz] = [x - mesh.position.x, z - mesh.position.z];
+        const ahead = dx * fx + dz * fz;
+        const off = dx * fz - dz * fx;
+        const clear = agent.halfW + wide + 0.55;
+        if (ahead > -agent.halfL - long - 1 && ahead < 28 && Math.abs(off) < clear + 0.3) {
+          const lane = Math.min(2.55, corridor.width * 0.22);
+          const room = Math.max(0.5, corridor.width * 0.5 + 1.4 - agent.halfW);
+          const ways = [agent.dodge + off - clear, agent.dodge + off + clear].filter((way) => Math.abs(lane + way) <= room);
+          if (ways.length) aside = ways.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+          desiredSpeed = Math.min(desiredSpeed, 4.5);
+        }
+        if (agent.blockedFor >= 7 && corridor.oneWay) continue;
+        const free: boolean = obstructed;
+        obstructed = false;
+        yieldTo(x, z, long, wide);
+        shut ||= obstructed;
+        obstructed ||= free;
       }
+      agent.dodge += THREE.MathUtils.clamp(aside - agent.dodge, -1.6 * dt, 1.6 * dt);
       yieldTo(playerX, playerZ, 2.4, 1);
       // Two vehicles waiting for each other at a junction: one eventually goes
       agent.blockedFor = obstructed ? agent.blockedFor + dt : agent.blockedFor >= 7 && agent.blockedFor < 10 ? agent.blockedFor + dt : 0;
+      if (shut && agent.blockedFor > 4 && !corridor.oneWay) {
+        // The road is shut: back the way it came
+        agent.direction = agent.direction === 1 ? -1 : 1;
+        agent.blockedFor = agent.dodge = 0;
+      }
       if (agent.blockedFor >= 10) agent.blockedFor = 0;
 
       const change = desiredSpeed - agent.currentSpeed;
@@ -602,6 +805,8 @@ export class TrafficManager {
     }
   }
 }
+
+const finer = new TessellateModifier(0.45, 5);
 
 /** Separation of two oriented rectangles (negative = overlapping), by the separating-axis test. */
 function boxGap(

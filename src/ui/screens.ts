@@ -1,5 +1,6 @@
 import { VEHICLES, getVehicleSpec, type VehicleSpec } from '../game/vehicle';
 import { glbVehicles } from '../game/glbVehicleLoader';
+import { CEILING } from '../game/aircraft';
 import type { ResolvedMission } from '../game/missions';
 import { isMissionUnlocked } from '../game/missions';
 import type { WorldPlace } from '../world/places';
@@ -17,6 +18,7 @@ import {
 } from '../store/save';
 import { t, type Translations } from '../i18n/translations';
 import { icon, stars, type IconName } from './icons';
+import { usesTouch } from './phoneView';
 
 export type ScreenName =
   | 'splash'
@@ -169,7 +171,7 @@ export class GameScreens {
     const count = (value: number, total: number) => `${number.format(value)}/${number.format(total)}`;
     const tiles: { id: string; art: IconName; title: string; note: string }[] = [
       { id: 'missions', art: 'flag', title: s.missions, note: count(done, this.missions.length) + (bn ? ' শেষ' : ' complete') },
-      { id: 'garage', art: 'car', title: s.garage, note: `${number.format(VEHICLES.length)} ${bn ? 'টি গাড়ি' : 'vehicles'}` },
+      { id: 'garage', art: 'car', title: s.garage, note: `${number.format(VEHICLES.length)} ${bn ? 'টি বাহন' : 'vehicles'}` },
       { id: 'details', art: 'pin', title: s.placesTitle, note: count(found, this.places.length) + (bn ? ' পাওয়া গেছে' : ' found') },
       { id: 'settings', art: 'gear', title: s.settings, note: s[this.save.settings.graphics] + (bn ? ' গ্রাফিক্স' : ' graphics') },
     ];
@@ -207,7 +209,7 @@ export class GameScreens {
         </nav>
         <footer class="home-foot">
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${s.osmAttribution}</a>
-          <span>${bn ? 'গাড়ি ঘোরাতে মাউস দিয়ে টানুন' : 'Drag to turn the car'}</span>
+          <span>${bn ? (usesTouch() ? 'গাড়ি ঘোরাতে আঙুল দিয়ে টানুন' : 'গাড়ি ঘোরাতে মাউস দিয়ে টানুন') : 'Drag to turn the car'}</span>
         </footer>
       </div>
     `;
@@ -243,7 +245,8 @@ export class GameScreens {
     const index = Math.max(0, VEHICLES.findIndex((v) => v.id === this.save.selectedVehicle));
     const vehicle = VEHICLES[index];
     const paint = resolveColorHex(this.save.selectedColor).toLowerCase();
-    const best = (read: (v: VehicleSpec) => number) => Math.max(...VEHICLES.map(read));
+    const jet = vehicle.kind === 'jet'; // measured against itself, or every car's bar would shrink to nothing
+    const best = (read: (v: VehicleSpec) => number) => Math.max(...VEHICLES.filter((v) => (v.kind === 'jet') === jet).map(read));
     const stat = (label: string, value: number, top: number, text: string) => `
       <div class="stat"><span>${label}</span><b>${text}</b><i style="--fill:${(value / top).toFixed(3)}"></i></div>`;
     host.innerHTML = `
@@ -255,10 +258,10 @@ export class GameScreens {
       <div class="car-stats">
         ${stat(bn ? 'সর্বোচ্চ গতি' : 'Top speed', vehicle.maxSpeedKmh, best((v) => v.maxSpeedKmh), `${number.format(vehicle.maxSpeedKmh)} ${s.speedUnit}`)}
         ${stat(bn ? 'ত্বরণ' : 'Acceleration', vehicle.accel, best((v) => v.accel), `${number.format(vehicle.accel)} m/s²`)}
-        ${stat(bn ? 'গ্রিপ' : 'Grip', vehicle.grip, best((v) => v.grip), `${number.format(vehicle.grip)} g`)}
+        ${jet ? stat(s.altitude, CEILING, CEILING, `${number.format(CEILING)} m`) : stat(bn ? 'গ্রিপ' : 'Grip', vehicle.grip, best((v) => v.grip), `${number.format(vehicle.grip)} g`)}
       </div>
       <div class="car-paint">
-        ${(Object.entries(STRADA_COLORS) as [PaintColorId, { hex: string; labelKey: string }][]).map(([id, info]) => {
+        ${jet ? '' : (Object.entries(STRADA_COLORS) as [PaintColorId, { hex: string; labelKey: string }][]).map(([id, info]) => {
           const label = s[info.labelKey as keyof Translations];
           const active = paint === info.hex.toLowerCase() || paint === id;
           return `<button class="color-swatch ${active ? 'active' : ''}" style="background:${info.hex}" data-home-color="${info.hex}" title="${label}" aria-label="${label}" aria-pressed="${active}"></button>`;
@@ -383,6 +386,8 @@ export class GameScreens {
     const stradaHtml = VEHICLES.filter((v) => v.category === 'strada').map(renderVehicleCard).join('');
     const jashoreHtml = VEHICLES.filter((v) => v.category === 'jashore').map(renderVehicleCard).join('');
 
+    const aircraftHtml = VEHICLES.filter((v) => v.category === 'aircraft').map(renderVehicleCard).join('');
+
     let activeColorLabel = '';
     const colorsHtml = (Object.entries(STRADA_COLORS) as [PaintColorId, { hex: string; labelKey: string }][])
       .map(([id, info]) => {
@@ -450,7 +455,11 @@ export class GameScreens {
             <div class="section-label">${s.jashoreFleet}</div>
             <div class="garage-vehicle-rail">${jashoreHtml}</div>
           </div>
-          <div class="garage-design-section">
+          <div class="garage-group">
+            <div class="section-label">${s.aircraft}</div>
+            <div class="garage-vehicle-rail">${aircraftHtml}</div>
+          </div>
+          <div class="garage-design-section"${activeVehicle.kind === 'jet' ? ' style="display:none"' : ''}>
             <div class="section-label">${s.selectPaint}${activeColorLabel ? ` · <span class="active-design-val">${activeColorLabel}</span>` : ''}</div>
             <div class="color-row">${colorsHtml}</div>
             <div class="section-label">${s.selectLivery}</div>
@@ -692,7 +701,7 @@ export class GameScreens {
           <h3>${s.howToPlay}</h3>
           <p>${s.howToPlayBody}</p>
           <h3>${s.controlsTitle}</h3>
-          <p>${s.controlsBody}</p>
+          <p>${usesTouch() ? s.controlsBodyTouch : s.controlsBody}</p>
           <h3>${s.placesInfoTitle} (${this.places.length})</h3>
           <div class="places-list">${placesHtml}</div>
           <h3>${s.aboutTitle}</h3>
@@ -708,6 +717,11 @@ export class GameScreens {
             <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; BAF Museum gate after photos by
             <a href="https://commons.wikimedia.org/wiki/Category:Jashore_Airport" target="_blank" rel="noopener noreferrer">Srabony56</a> on Wikimedia Commons, CC BY-SA 4.0
           </p>
+          <p class="osm-about-link">
+            Aircraft: <a href="https://sketchfab.com/3d-models/mig-29-fighter-jet-free-0a21787096244220b246ec8747e7b09c" target="_blank" rel="noopener noreferrer">MiG-29 - Fighter Jet - Free</a>
+            by <a href="https://sketchfab.com/bohmerang" target="_blank" rel="noopener noreferrer">bohmerang</a>,
+            <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>, pictures made smaller for this game
+          </p>
         </div>
       </div>
     `;
@@ -720,7 +734,7 @@ export class GameScreens {
     this.panelContainer.innerHTML = `
       <div class="menu-card compact">
         <h2>${s.pause}</h2>
-        <p class="pause-tip">${matchMedia('(pointer: coarse)').matches ? s.pauseTipTouch : s.pauseTip}</p>
+        <p class="pause-tip">${usesTouch() ? s.pauseTipTouch : s.pauseTip}</p>
         <div class="stack-btns">
           <button class="ui-btn primary lg" id="pause-resume">${icon('play')}${s.resume}</button>
           <button class="ui-btn secondary" id="pause-restart">${icon('retry')}${s.restart}</button>

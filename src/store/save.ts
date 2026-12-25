@@ -104,6 +104,7 @@ export const ALL_VEHICLE_IDS: string[] = [
   'ford_f150_raptor_r',
   'byd_atto_2',
   'torino_byd',
+  'mig_29',
 ];
 
 export function createDefaultSave(): SaveData {

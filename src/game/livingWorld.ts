@@ -246,6 +246,8 @@ export class LivingWorldManager {
   private readonly stationCenter: Point2D;
 
   private readonly airliners: THREE.Group[] = [];
+  /** The player's own jet has the runway: airliners stay in the circuit. */
+  runwayTaken = false;
   private readonly runwayStart: Point2D;
   private readonly runwayEnd: Point2D;
   private readonly fighterJets: THREE.Group[] = [];
@@ -689,6 +691,7 @@ export class LivingWorldManager {
     for (let a = 0; a < this.airliners.length; a++) {
       const plane = this.airliners[a];
       const flightCycle = ((totalTime + a * 18) % 36) / 36;
+      plane.visible = !this.runwayTaken || (flightCycle >= 0.35 && flightCycle < 0.75);
       if (flightCycle < 0.35) {
         const t = flightCycle / 0.35;
         const alt = t < 0.45 ? 2.2 : 2.2 + Math.pow((t - 0.45) / 0.55, 1.6) * 135;

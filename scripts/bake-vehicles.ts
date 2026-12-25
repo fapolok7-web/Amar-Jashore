@@ -24,8 +24,9 @@ for (const spec of VEHICLES) {
       if (!value.image) missing.add(`${material.name}.${name}`);
     }
   }
-  const { before, after } = dropHidden(model, spec);
-  const file = await encodeModel(model, glbVehicles.bakeKey(spec));
+  // Closed bays hide the landing gear, so nothing of an aircraft may be left out
+  const { before, after } = spec.kind === 'jet' ? { before: 0, after: 0 } : dropHidden(model, spec);
+  const file = await encodeModel(model, glbVehicles.bakeKey(spec), glbVehicles.getConfig(spec.id)?.maxTexture);
   const response = await fetch(`/__bake?id=${spec.id}`, { method: 'POST', body: file });
   log(`${spec.id}: ${(file.size / 1e6).toFixed(1)} MB, ${parts.length} parts, ${before} -> ${after} triangles, ${response.ok ? 'saved' : 'NOT SAVED'}${missing.size ? `, no picture for ${[...missing].join(', ')}` : ''}`);
 }

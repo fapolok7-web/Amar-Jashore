@@ -12,6 +12,7 @@ import {
 } from '../store/save';
 import type { VehicleSpec } from './vehicle';
 import { decodeModel, type MergedPart, type PreparedModel } from './bakedModel';
+import { buildAfterburners } from './aircraft';
 import { buildBusWheel, buildDriverArea, type CockpitSpec } from './cockpit';
 
 export interface GlbModelConfig {
@@ -28,6 +29,9 @@ export interface GlbModelConfig {
   wheelNodes?: string[];
   /** The rims share materials with the bodywork, so the wheels are found by the shape of their tyres instead. */
   wheelsByShape?: boolean;
+  /** Pieces that come and go on their own (landing gear, canopy): source node name to the name they are found by. */
+  moving?: Record<string, string>;
+  maxTexture?: number;
   /** The same model made ready by scripts/bake-vehicles.html. */
   baked?: string;
 }
@@ -304,8 +308,11 @@ function cutWheels(wheelEntries: MergedPart[], bodyEntries: MergedPart[], limit:
 }
 
 /** Merges soups that share a material into one indexed geometry. */
-function mergeParts(entries: { geometry: THREE.BufferGeometry; material: THREE.Material; nodeName: string }[]): MergedPart[] {
-  const byMaterial = new Map<THREE.Material, typeof entries>();
+function mergeParts(entries: MergedPart[], apart: readonly string[] = []): MergedPart[] {
+  if (apart.length) {
+    return [undefined, ...apart].flatMap((name) => mergeParts(entries.filter((entry) => (apart.includes(entry.nodeName) ? entry.nodeName : undefined) === name)));
+  }
+  const byMaterial = new Map<THREE.Material, MergedPart[]>();
   for (const entry of entries) {
     const list = byMaterial.get(entry.material);
     if (list) list.push(entry);
@@ -536,7 +543,7 @@ export class GlbVehicleLibrary {
         const material = materials[group?.materialIndex ?? 0] ?? materials[0];
         const geometry = extractTriangles(object, group);
         if (!geometry || !material) continue;
-        const nodeName = object.name.toLowerCase();
+        const nodeName = cfg.moving?.[object.name.toLowerCase()] ?? object.name.toLowerCase();
         const materialName = material.name.toLowerCase();
         const isWheel = !WHEEL_STATIC_HINT.test(`${nodeName} ${materialName}`) &&
           (wheelMaterials.has(materialName) || WHEEL_PART_HINT.test(materialName) || WHEEL_PART_HINT.test(nodeName));
@@ -625,7 +632,7 @@ export class GlbVehicleLibrary {
         return { ...entry, geometry: pickTriangles(entry.geometry, keep, new THREE.Vector3()) };
       });
     }
-    return { body: mergeParts(bodySoup), steering: mergeParts(steeringSoup), wheels };
+    return { body: mergeParts(bodySoup, Object.values(cfg.moving ?? {})), steering: mergeParts(steeringSoup), wheels };
   }
 
   /** Only for a vehicle that isReady. */
@@ -749,12 +756,14 @@ export class GlbVehicleLibrary {
     const attach = (part: MergedPart, parent: THREE.Object3D) => {
       const mesh = new THREE.Mesh(part.geometry, styled(part));
       mesh.name = part.material.name;
+      mesh.userData.part = part.nodeName;
       mesh.receiveShadow = true;
       parent.add(mesh);
     };
 
     for (const part of model.body) attach(part, body);
     body.add(shadowCaster(model, styled));
+    if (spec.kind === 'jet') body.add(buildAfterburners());
     let steeringWheel: THREE.Object3D | null = null;
     const cabin = this.isCustom(spec.id) ? undefined : spec.cockpit;
     if (cabin) {

@@ -698,3 +698,52 @@ html { touch-action: manipulation; }
   .touch-btn { width: 72px; height: 72px; }
   .touch-gas { height: 92px; }
 }
+
+/* Aircraft */
+.hud-flight, .touch-stick { display: none; }
+.flying .hud-flight { display: flex; gap: 18px; padding: 8px 14px; }
+.hud-flight span { display: grid; grid-template-columns: auto auto 12px; align-items: baseline; gap: 0 7px; font-size: 12px; color: var(--muted); }
+.hud-flight small { font-size: 12px; }
+.hud-flight b { min-width: 46px; text-align: right; color: #eef3f1; font: 700 16px/1.2 var(--display); font-variant-numeric: tabular-nums; }
+.hud-flight i { width: 12px; color: var(--accent); font-size: 11px; font-style: normal; }
+.hud-flight em { grid-column: 1 / 3; height: 4px; margin-top: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.hud-flight u { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.hud-flight-warning { padding: 6px 14px; border-radius: 9px; background: rgba(224, 62, 40, 0.85); color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.hud-flight-warning.hidden { display: none; }
+.flying .touch-steer-buttons, .flying .touch-steer-pad { display: none; }
+.flying .touch-stick { position: relative; display: grid; place-items: center; width: 148px; height: 148px; border: 1.5px solid rgba(255, 255, 255, 0.3); border-radius: 50%; background: rgba(13, 20, 23, 0.5); touch-action: none; }
+.touch-stick i { position: absolute; inset: 14px; border-radius: 50%; border: 1px dashed rgba(255, 255, 255, 0.22); pointer-events: none; }
+.touch-stick .steer-knob { pointer-events: none; }
+.touch.flying .hud-flight { gap: 12px; padding: 6px 10px; background: rgba(13, 20, 23, 0.62); }
+.touch.flying .hud-flight b { min-width: 40px; font-size: 14px; }
+.touch.flying .hud-area-badge:not(.hidden) { display: none; }
+.touch.flying .hud-health { width: 190px; }
+@media (max-height: 420px) { .flying .touch-stick { width: 128px; height: 128px; } }
+
+/* Which way round to hold the phone */
+.phone-view { z-index: 60; }
+.phone-view .menu-card { display: grid; justify-items: center; gap: 16px; max-height: 100%; overflow: auto; text-align: center; }
+.phone-view h2 { margin: 0; }
+.view-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+.view-option { display: grid; grid-template-rows: 84px auto auto; justify-items: center; align-items: center; gap: 4px; padding: 12px 10px 14px; border: 1.5px solid rgba(255, 255, 255, 0.2); border-radius: 14px; background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; cursor: pointer; }
+.view-option.suggested { border-color: var(--accent); background: rgba(47, 224, 194, 0.12); }
+.view-option:active { transform: scale(0.97); }
+.view-option:disabled { opacity: 0.6; }
+.view-option strong { font: 700 17px/1.3 var(--display); }
+.view-option small { color: var(--muted); font-size: 13px; }
+.phone-shape { position: relative; display: block; width: 42px; height: 74px; border: 3px solid currentColor; border-radius: 9px; color: var(--accent); }
+.phone-shape::after { content: ''; position: absolute; left: 50%; bottom: 4px; width: 12px; height: 3px; margin-left: -6px; border-radius: 2px; background: currentColor; }
+.phone-shape.landscape { transform: rotate(-90deg); }
+.phone-shape.turning { margin: 14px 0; }
+.phone-shape.turning.landscape { animation: turn-sideways 1.8s ease-in-out infinite; }
+.phone-shape.turning.portrait { animation: turn-sideways 1.8s ease-in-out infinite reverse; }
+@keyframes turn-sideways { 0%, 25% { transform: rotate(0); } 70%, 100% { transform: rotate(-90deg); } }
+
+/* A burnt-out car on a phone: a finger shows what to tap */
+.repair-tap { display: none; }
+.touch .hud-health.wrecked { position: relative; }
+.touch .wrecked .hud-repair { min-height: 48px; border: 2px solid #f5b921; background: #f5b921; color: #14283c; animation: tap-me 1.1s ease-in-out infinite; }
+.touch .wrecked .repair-tap { position: absolute; top: calc(100% - 14px); left: 50%; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 6px 12px 6px 8px; border-radius: 10px; background: #fff; color: #14283c; font: 700 14px/1.2 var(--display); white-space: nowrap; pointer-events: none; animation: tap-finger 1.1s ease-in-out infinite; }
+.repair-tap svg { width: 24px; height: 24px; }
+@keyframes tap-me { 50% { box-shadow: 0 0 0 7px rgba(245, 185, 33, 0.35); } }
+@keyframes tap-finger { 0%, 100% { transform: translate(-50%, 9px); } 50% { transform: translate(-50%, 0); } }

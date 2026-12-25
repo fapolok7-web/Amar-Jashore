@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import { TrafficManager } from '../src/game/traffic';
+import type { TrafficRoad } from '../src/world/roads';
 import assert from 'node:assert/strict';
 import { RoadSpatialGrid } from '../src/world/roads';
 import { BuildingSpatialGrid } from '../src/world/buildings';
@@ -34,7 +37,7 @@ const makeCar = async (spec: VehicleSpec) => {
 const input = (throttle = 0, steer = 0, brake = false) => ({ throttle, steer, brake });
 
 const table: Record<string, string | number>[] = [];
-for (const spec of [...VEHICLES, getVehicleSpec('cng')]) {
+for (const spec of [...VEHICLES.filter(({ kind }) => kind !== 'jet'), getVehicleSpec('cng')]) {
   const { world, car } = await makeCar(spec);
   let worstJolt = 0;
   const run = (seconds: number, control: ReturnType<typeof input>, until?: () => boolean): number => {
@@ -109,6 +112,157 @@ for (const spec of [...VEHICLES, getVehicleSpec('cng')]) {
     assert(car.getPosition().z - spec.halfLength > face + 1, `${spec.id} can reverse away from the ${name}`);
   }
   table.push({ vehicle: spec.id, '0-50 s': +to50.toFixed(1), 'top km/h': Math.round(top), '50-0 m': +stopping.toFixed(1), 'lateral g': +(lateral / 9.81).toFixed(2), 'lane change m/s': +moved.toFixed(1) });
+}
+
+// The jet: takes off, climbs, turns, lands softly, and breaks when it should
+{
+  const { world, car: jet } = await makeCar(getVehicleSpec('mig_29'));
+  jet.setAppearance(getVehicleSpec('mig_29'), '#ffffff', 'plain', 'gloss', 'factory', 'medium');
+  jet.runway = { a: { x: 0, z: 100 }, b: { x: 0, z: -5900 }, width: 60 };
+  const flight = jet.flight!;
+  assert(flight, 'the MiG-29 has a flight model');
+  const fly = (seconds: number, control: { throttle?: number; steer?: number; pitch?: number; brake?: boolean }, until?: () => boolean) => {
+    let time = 0;
+    for (; time < seconds && !until?.(); time += FIXED_STEP) {
+      jet.updateControl({ throttle: 0, steer: 0, brake: false, ...control }, FIXED_STEP, 1);
+      world.step(FIXED_STEP);
+      jet.resolveStep();
+    }
+    return time;
+  };
+  jet.resetAt(0, 0, 0);
+  fly(5, { throttle: 1, pitch: 1 });
+  assert(flight.onGround, 'the jet cannot leave the ground at low speed');
+  const roll = fly(30, { throttle: 1, pitch: 1 }, () => !flight.onGround);
+  const run = -jet.getPosition().z;
+  assert(run > 100 && run < 700, `take-off run ${run.toFixed(0)} m`);
+  assert(Math.abs(jet.getPosition().x) < 1, 'the jet tracks straight on the runway');
+  fly(6, { pitch: 1 });
+  assert(flight.altitude > 120 && !flight.gearDown, `climbs away with its gear up (${flight.altitude.toFixed(0)} m)`);
+  assert(flight.takeEvents().join() === 'airborne', 'take-off is reported once');
+  fly(3, {});
+  const cruise = flight.altitude;
+  fly(6, {});
+  assert(Math.abs(flight.altitude - cruise) < 12, 'holds its height hands off');
+  const from = jet.heading;
+  fly(2, { steer: 1 });
+  assert(flight.bank > 0.6 && Math.sin(jet.heading - from) > 0, 'banks and turns left');
+  fly(30, { pitch: 1 });
+  assert(flight.altitude < 630, `stays below the ceiling (${flight.altitude.toFixed(0)} m)`);
+  fly(60, { throttle: 1 });
+  assert(jet.getSpeedKmh() > 760 && jet.getSpeedKmh() < 810, `top speed ${jet.getSpeedKmh().toFixed(0)}`);
+
+  const approach = (height: number, speed: number) => {
+    jet.resetAt(0, 0, 0);
+    flight.onGround = false;
+    flight.altitude = height;
+    jet.speedMps = speed;
+    flight.takeEvents();
+  };
+  approach(30, 75);
+  const settled = fly(40, {}, () => flight.onGround);
+  assert.deepEqual(flight.takeEvents(), ['landed'], `power off it settles onto the runway by itself (after ${settled.toFixed(0)} s)`);
+  fly(20, { brake: true });
+  assert(jet.getSpeedKmh() < 2 && !flight.wrecked, 'and brakes to a stop');
+  approach(150, 150);
+  fly(12, { throttle: 1, pitch: -1 }, () => flight.wrecked);
+  assert(flight.wrecked, 'diving into the ground destroys it');
+  fly(20, {});
+  assert(flight.onGround && jet.getSpeedKmh() < 1, 'the wreck comes to rest');
+  jet.resetAt(0, 0, 0);
+  assert(!flight.wrecked && flight.onGround && flight.gearDown, 'and a new one stands ready');
+  // Coming down on that building: a dive into its roof breaks the jet, and a wreck above it ends up lying on the roof
+  const above = (z: number, height: number, speed: number) => {
+    jet.resetAt(500, z, 0);
+    flight.onGround = false;
+    flight.altitude = height;
+    jet.speedMps = speed;
+  };
+  above(-35, 20, 135);
+  flight.pitch = -0.6;
+  fly(3, { throttle: 1, pitch: -1 });
+  assert(flight.wrecked && jet.getSpeedKmh() < 1 && jet.getPosition().z > -130, `a dive onto the roof ends there (${jet.getPosition().z.toFixed(0)}, ${flight.altitude.toFixed(1)} m)`);
+  above(-70, 25, 5);
+  flight.crash();
+  fly(6, {});
+  assert(flight.onGround && Math.abs(flight.altitude - 8) < 0.5, `the wreck lies on the roof (${jet.getPosition().z.toFixed(0)}, ${flight.altitude.toFixed(1)} m)`);
+  // The wall is 8 m high: solid below that, and no obstacle above
+  for (const [height, clear] of [[1, false], [40, true]] as const) {
+    approach(height, 110);
+    jet.resetAt(500, 120, 0);
+    flight.onGround = false;
+    flight.altitude = height;
+    jet.speedMps = 110;
+    let hit = 0;
+    for (let i = 0; i < 180; i++) {
+      jet.updateControl({ throttle: 1, steer: 0, brake: false }, FIXED_STEP, 1);
+      world.step(FIXED_STEP);
+      hit = Math.max(hit, jet.resolveStep());
+    }
+    assert(clear ? hit < 0.1 : hit > 20, `at ${height} m the wall costs ${hit.toFixed(1)} m/s`);
+    assert(flight.wrecked !== clear, 'only the low pass ends in the wall');
+    if (!clear) assert(jet.getSpeedKmh() < 1 && Math.abs(jet.getPosition().z + 60) < 30, `the wreck stays at the wall (${jet.getPosition().z.toFixed(0)})`);
+  }
+  console.log(`MiG-29: off the ground after ${(roll + 5).toFixed(1)} s and ${run.toFixed(0)} m, top ${jet.spec.maxSpeedKmh} km/h`);
+}
+
+// Crashing into the traffic: light vehicles fly, cars are thrown, a bus hardly moves, and nobody drives through a wreck
+{
+  const straight = [0, 40, 80, 120, 160, 200, 240, 280, 320].map((d) => ({ x: 0, z: 40 - d }));
+  const { world, car } = await makeCar(getVehicleSpec('byd_atto_2'));
+  const traffic = new TrafficManager([{
+    points: straight, nodeIds: straight.map((_, i) => i + 1), width: 9, oneWay: 0, tier: 'main', elevation: ELEVATION,
+  } as unknown as TrafficRoad]);
+  traffic.attachPhysics(world);
+  const agents = () => (traffic as unknown as { agents: { mesh: THREE.Group; mass: number; halfW: number; halfL: number; wreck?: { roll: number }; shapes?: unknown }[] }).agents;
+  const thrown: Record<string, number> = {};
+  for (const [name, fits] of [['cng', (m: number) => m < 0.8 && m > 0.3], ['car', (m: number) => m > 1 && m < 3], ['bus', (m: number) => m > 7]] as const) {
+    let target: ReturnType<typeof agents>[number] | undefined;
+    for (let round = 0; round < 12 && !target; round++) {
+      traffic.reset();
+      traffic.update(0, 0, 0, 0);
+      target = agents().find(({ mass }) => fits(mass));
+    }
+    assert(target, `a ${name} in the traffic`);
+    const { mesh } = target;
+    const yaw = mesh.rotation.y;
+    const from = mesh.position.clone();
+    const away = target.halfL + car.spec.halfLength + 1.5;
+    car.resetAt(from.x + Math.sin(yaw) * away, from.z + Math.cos(yaw) * away, yaw);
+    car.body.setLinvel({ x: -Math.sin(yaw) * 17, y: 0, z: -Math.cos(yaw) * 17 }, true);
+    for (let i = 0; i < 240; i++) {
+      let [worst, blow]: [number, ReturnType<typeof car.worldBlow> | null] = [0, null];
+      car.updateControl(input(0), FIXED_STEP, 1);
+      world.step(FIXED_STEP);
+      worst = car.resolveStep();
+      if (worst > 1.6) blow = car.worldBlow(car.impactSpot());
+      const at = car.getPosition();
+      if (worst > 0.35) {
+        const struck = traffic.reportPlayerHit(at.x, at.z, car.heading, car.spec.halfWidth, car.spec.halfLength, car.getVelocity(), worst, blow, car.mass);
+        if (struck && blow) car.carryOn(blow.dirX, blow.dirZ, worst * 0.8 * car.mass / (car.mass + struck.mass));
+      }
+      traffic.update(FIXED_STEP, at.x, at.z, car.heading);
+      assert(Math.hypot(car.body.linvel().x, car.body.linvel().z) < 20, `the car keeps to a sane speed after hitting the ${name}`);
+    }
+    thrown[name] = Math.hypot(mesh.position.x - from.x, mesh.position.z - from.z);
+    assert(target.shapes, `the ${name} is dented`);
+    assert(Boolean(target.wreck) === (name !== 'bus'), `only the ${name} that was thrown stays broken down`);
+    if (name !== 'car') continue;
+    // The rest of the traffic for a while
+    car.resetAt(120, -100, 0);
+    let through = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      traffic.update(1 / 60, 0, -100, 0);
+      for (const other of agents()) {
+        if (other === target || other.wreck) continue;
+        const [dx, dz] = [mesh.position.x - other.mesh.position.x, mesh.position.z - other.mesh.position.z];
+        if (Math.hypot(dx, dz) < Math.min(target.halfW, target.halfL) + other.halfW - 0.2) through++;
+      }
+    }
+    assert(through < 5, `traffic goes around a wreck (${through} frames inside it)`);
+  }
+  assert(thrown.cng > thrown.car && thrown.car > 5 && thrown.bus < 4 && thrown.cng < 28 && thrown.car < 17, JSON.stringify(thrown));
+  console.log(`Struck at 61 km/h: CNG ${thrown.cng.toFixed(1)} m, car ${thrown.car.toFixed(1)} m, bus ${thrown.bus.toFixed(1)} m`);
 }
 
 // The same three seconds must cover the same ground on a 30, 60 and 144 Hz display

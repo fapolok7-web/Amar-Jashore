@@ -494,16 +494,21 @@ export class WorldPropsManager {
       t.yaw, p.phase, flying ? 0.9 : 0.12, p.height, flying ? -2.3 : -0.9 * (1 - rise), pitch);
   }
 
-  update(dt: number, time: number, x: number, z: number, carSpeed = 0): void {
+  update(dt: number, time: number, x: number, z: number, carSpeed = 0, altitude = 0): void {
     this.wind.value = time;
     const lod = this.quality === 'high' ? 105 : this.quality === 'medium' ? 72 : 42;
-    if (Math.hypot(this.priorX - x, this.priorZ - z) > 12) {
+    const high = altitude > 40;
+    if (Math.hypot(this.priorX - x, this.priorZ - z) > (high ? 45 : 12)) {
       this.priorX = x;
       this.priorZ = z;
       this.refillTrees(x, z, lod, this.quality === 'low' ? 420 : 900);
       restrictInstances(this.gardens, x, z, lod * 2.2);
     }
-    if (Math.hypot(this.grassX - x, this.grassZ - z) > 5) {
+    if (high) {
+      // Blades of grass cannot be made out from up here
+      this.grass.visible = false;
+      this.grassX = Infinity;
+    } else if (Math.hypot(this.grassX - x, this.grassZ - z) > 5) {
       this.grassX = x;
       this.grassZ = z;
       this.refillGrass(x, z);

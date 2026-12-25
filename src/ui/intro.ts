@@ -1,5 +1,6 @@
 import { loadSave } from '../store/save';
 import { icon } from './icons';
+import { usesTouch } from './phoneView';
 import type { IntroMessage } from './intro.worker';
 import { IntroFlight, type IntroText } from './introScene';
 
@@ -60,7 +61,7 @@ class Intro {
     this.copy = COPY[language];
     const { title, line, stages } = this.copy;
     // The first two tips are about the mouse and keyboard
-    const tips = matchMedia('(pointer: coarse)').matches ? this.copy.tips.slice(2) : this.copy.tips;
+    const tips = usesTouch() ? this.copy.tips.slice(2) : this.copy.tips;
     this.root.className = 'intro';
     this.root.lang = language;
     this.root.innerHTML = `

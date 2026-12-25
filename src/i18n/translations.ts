@@ -45,6 +45,7 @@ export interface Translations {
   retry: string;
   discovered: string;
   health: string;
+  jetHealth: string;
   parcelIntegrity: string;
   music: string;
   sfx: string;
@@ -115,9 +116,34 @@ export interface Translations {
   howToPlay: string;
   timeExpired: string;
   carRepaired: string;
+  controlsBodyTouch: string;
+  carOnFireTouch: string;
+  tapHere: string;
+  viewTitle: string;
+  viewLandscape: string;
+  viewLandscapeNote: string;
+  viewPortrait: string;
+  viewPortraitNote: string;
+  turnSideways: string;
+  turnUpright: string;
+  playAnyway: string;
   carOnFire: string;
   repairShop: string;
   waterRescue: string;
+  aircraft: string;
+  altitude: string;
+  enginePower: string;
+  toRunway: string;
+  flyStart: string;
+  flyStartTouch: string;
+  flyLiftOff: string;
+  flyLiftOffTouch: string;
+  stall: string;
+  jetLanded: string;
+  jetHard: string;
+  jetCrashed: string;
+  mapEdge: string;
+  jetFreeOnly: string;
   controlsTitle: string;
   placesInfoTitle: string;
   aboutTitle: string;
@@ -183,6 +209,7 @@ const EN: Translations = {
   retry: 'Retry',
   discovered: 'Places',
   health: 'Car health',
+  jetHealth: 'Jet health',
   parcelIntegrity: 'Parcels',
   music: 'Music',
   sfx: 'SFX',
@@ -253,16 +280,41 @@ const EN: Translations = {
   howToPlay: 'How to Play',
   timeExpired: 'Time expired',
   carRepaired: 'Repaired: health 100%',
+  controlsBodyTouch: 'Left thumb: steer with the pad or arrows. Right thumb: GAS and BRAKE; keep the brake pressed after stopping to back up. Drag the view to look all the way around, pinch to zoom. The buttons at the top change the camera, open the map, sound the horn and pause. When the car is damaged, tap the yellow button to go to the nearest repair shop. Jet: GAS and BRAKE raise and lower the engine power, the round stick climbs, descends and turns, and Back to runway brings a new one. To land, come in low over the runway, cut the power and let it settle.',
+  carOnFireTouch: 'Your car is on fire! Tap the yellow button to go to a repair shop',
+  tapHere: 'Tap here',
+  viewTitle: 'How do you want to play?',
+  viewLandscape: 'Landscape',
+  viewLandscapeNote: 'Sideways, wider view',
+  viewPortrait: 'Portrait',
+  viewPortraitNote: 'Upright, taller view',
+  turnSideways: 'Turn your phone sideways',
+  turnUpright: 'Hold your phone upright',
+  playAnyway: 'Play anyway',
   carOnFire: 'Your car is on fire! Press R for the nearest repair shop',
   repairShop: 'Repair shop',
   waterRescue: 'Pulled out of the water',
+  aircraft: 'Aircraft',
+  altitude: 'Altitude',
+  enginePower: 'Power',
+  toRunway: 'Back to runway',
+  flyStart: 'Hold W for full power. At 240 km/h hold ↑ to take off.',
+  flyStartTouch: 'Hold GAS for full power, then push the stick up to take off.',
+  flyLiftOff: 'Now pull up: ↑',
+  flyLiftOffTouch: 'Now push the stick up',
+  stall: 'Too slow! More power',
+  jetLanded: 'Smooth landing!',
+  jetHard: 'Hard landing',
+  jetCrashed: 'The jet is destroyed. A new one is on its way to the runway.',
+  mapEdge: 'Edge of the map: turning back',
+  jetFreeOnly: 'Missions need a car. The jet flies in Open World.',
   controlsTitle: 'Controls',
   placesInfoTitle: 'Jashore Landmarks (OSM)',
   aboutTitle: 'About & Credits',
   howToPlayBody:
     'Choose a mission or Free Ride, follow the green A* route line on the minimap and destination arrow, reach schools, colleges, hospitals, or markets within the time limit, earn coins, and unlock new vehicles in the Garage. Crashes cost health; a car at 0% burns out. Drive into any of the 20 repair shops (yellow spanner on the map) to have it mended.',
   controlsBody:
-    'PC: W/S or Up/Down = Accelerate / Brake & Reverse, A/D or Left/Right = Steer, Space = Handbrake (drift; press again once stopped to back up), R = Go to the nearest repair shop, H = Horn, C = Change Camera, M = Full Map, Esc = Pause. Hold and drag the mouse to look all the way around, scroll to zoom, double-click to look ahead again. Mobile: Use on-screen steering, gas, and brake pedals; keep the brake pressed after stopping to back up. Drag the view to look around, pinch to zoom.',
+    'PC: W/S or Up/Down = Accelerate / Brake & Reverse, A/D or Left/Right = Steer, Space = Handbrake (drift; press again once stopped to back up), R = Go to the nearest repair shop, H = Horn, C = Change Camera, M = Full Map, Esc = Pause. Hold and drag the mouse to look all the way around, scroll to zoom, double-click to look ahead again. Jet: W/S = engine power, Up/Down = climb / descend, A/D or Left/Right = turn, Space = brake, R = back to the runway. To land, come in low over the runway, cut the power and let it settle.',
   aboutBody:
     'Amar Jashore is built with Three.js, Vite, TypeScript, and Rapier physics using real road, building, waterway, park, and amenity geometry from OpenStreetMap.',
   osmAttribution: '© OpenStreetMap contributors',
@@ -324,6 +376,7 @@ const BN: Translations = {
   retry: 'আবার চেষ্টা',
   discovered: 'আবিষ্কৃত স্থান',
   health: 'গাড়ির হেলথ',
+  jetHealth: 'বিমানের হেলথ',
   parcelIntegrity: 'পার্সেল',
   music: 'মিউজিক',
   sfx: 'সাউন্ড ইফেক্ট',
@@ -394,16 +447,41 @@ const BN: Translations = {
   howToPlay: 'কিভাবে খেলবেন',
   timeExpired: 'সময় শেষ',
   carRepaired: 'গাড়ি মেরামত হয়েছে: হেলথ ১০০%',
+  controlsBodyTouch: 'বাঁ হাতের আঙুলে স্টিয়ারিং, ডান হাতের আঙুলে গ্যাস ও ব্রেক; থামার পর ব্রেক চেপে রাখলে গাড়ি পেছনে যায়। স্ক্রিনে আঙুল টানলে ৩৬০° চারপাশ দেখা যায়, দুই আঙুলে জুম হয়। ওপরের বাটন দিয়ে ক্যামেরা, ম্যাপ, হর্ন ও পজ। গাড়ি নষ্ট হলে হলুদ বাটনে ট্যাপ করলে কাছের রিপেয়ার শপে চলে যাবে। যুদ্ধবিমান: গ্যাস ও ব্রেক দিয়ে ইঞ্জিনের পাওয়ার বাড়ান-কমান, গোল স্টিক দিয়ে ওপরে, নিচে ও পাশে নিন। নামতে হলে রানওয়ের ওপর নিচু হয়ে আসুন, পাওয়ার কমিয়ে দিন, বিমান নিজেই নেমে বসবে।',
+  carOnFireTouch: 'গাড়িতে আগুন লেগেছে! রিপেয়ার শপে যেতে হলুদ বাটনে ট্যাপ করুন',
+  tapHere: 'এখানে ট্যাপ করুন',
+  viewTitle: 'কীভাবে খেলবেন?',
+  viewLandscape: 'ল্যান্ডস্কেপ',
+  viewLandscapeNote: 'ফোন আড়াআড়ি, বড় ভিউ',
+  viewPortrait: 'পোর্ট্রেট',
+  viewPortraitNote: 'ফোন সোজা, লম্বা ভিউ',
+  turnSideways: 'ফোনটা আড়াআড়ি ঘোরান',
+  turnUpright: 'ফোনটা সোজা করে ধরুন',
+  playAnyway: 'এভাবেই খেলি',
   carOnFire: 'গাড়িতে আগুন লেগেছে! কাছের রিপেয়ার শপে যেতে R চাপুন',
   repairShop: 'রিপেয়ার শপ',
   waterRescue: 'গাড়ি পানি থেকে তোলা হয়েছে',
+  aircraft: 'বিমান',
+  altitude: 'উচ্চতা',
+  enginePower: 'পাওয়ার',
+  toRunway: 'রানওয়েতে ফিরুন',
+  flyStart: 'W চেপে ফুল পাওয়ার দিন। ২৪০ কিমি/ঘণ্টা হলে ↑ চেপে উড়ুন।',
+  flyStartTouch: 'গ্যাস চেপে ফুল পাওয়ার দিন, তারপর স্টিক ওপরে ঠেলে উড়ুন।',
+  flyLiftOff: 'এবার ↑ চাপুন, উড়ুন',
+  flyLiftOffTouch: 'এবার স্টিক ওপরে ঠেলুন',
+  stall: 'গতি কম! পাওয়ার বাড়ান',
+  jetLanded: 'দারুণ ল্যান্ডিং!',
+  jetHard: 'শক্ত ল্যান্ডিং',
+  jetCrashed: 'বিমান ধ্বংস হয়েছে। রানওয়েতে নতুন বিমান আসছে।',
+  mapEdge: 'ম্যাপের শেষ: ফিরে আসছে',
+  jetFreeOnly: 'মিশনে গাড়ি লাগবে। বিমান ওড়ে ওপেন ওয়ার্ল্ডে।',
   controlsTitle: 'কন্ট্রোল',
   placesInfoTitle: 'যশোরের স্থান সমূহ (OSM)',
   aboutTitle: 'তথ্য ও ক্রেডিট',
   howToPlayBody:
     'মিশন বা ফ্রি রাইড বেছে নিন, মিনিম্যাপের সবুজ রুট লাইন এবং গন্তব্য তীর দেখে স্কুল, কলেজ, হাসপাতাল বা বাজারে সময়মতো পৌঁছান, কয়েন জিতুন এবং গ্যারেজ থেকে নতুন গাড়ি আনলক করুন। ধাক্কা খেলে হেলথ কমে, ০% হলে গাড়িতে আগুন ধরে যায়। ম্যাপে হলুদ রেঞ্চ চিহ্ন দেওয়া ২০টি রিপেয়ার শপের যেকোনোটিতে গাড়ি নিয়ে গেলেই ঠিক হয়ে যাবে।',
   controlsBody:
-    'পিসি: W/S বা Up/Down = গ্যাস / ব্রেক ও রিভার্স, A/D বা Left/Right = স্টিয়ারিং, Space = হ্যান্ডব্রেক (ড্রিফট; থামার পর আবার চাপলে পেছনে যায়), R = কাছের রিপেয়ার শপে যান, H = হর্ন, C = ক্যামেরা, M = ফুল ম্যাপ, Esc = পজ। মোবাইল: অন-স্ক্রিন স্টিয়ারিং, গ্যাস ও ব্রেক ব্যবহার করুন; থামার পর ব্রেক চেপে রাখলে গাড়ি পেছনে যায়। মাউস চেপে টানলে ৩৬০° চারপাশ দেখা যায়, স্ক্রল করলে জুম হয়, ডাবল-ক্লিক করলে আবার সামনে।',
+    'পিসি: W/S বা Up/Down = গ্যাস / ব্রেক ও রিভার্স, A/D বা Left/Right = স্টিয়ারিং, Space = হ্যান্ডব্রেক (ড্রিফট; থামার পর আবার চাপলে পেছনে যায়), R = কাছের রিপেয়ার শপে যান, H = হর্ন, C = ক্যামেরা, M = ফুল ম্যাপ, Esc = পজ। মাউস চেপে টানলে ৩৬০° চারপাশ দেখা যায়, স্ক্রল করলে জুম হয়, ডাবল-ক্লিক করলে আবার সামনে। যুদ্ধবিমান: W/S = ইঞ্জিনের পাওয়ার, Up/Down = ওপরে / নিচে, A/D বা Left/Right = ঘোরা, Space = ব্রেক, R = রানওয়েতে ফেরা। নামতে হলে রানওয়ের ওপর নিচু হয়ে আসুন, পাওয়ার কমিয়ে দিন, বিমান নিজেই নেমে বসবে।',
   aboutBody:
     'আমার যশোর তৈরি হয়েছে Three.js, Vite, TypeScript এবং Rapier ফিজিক্স দিয়ে, যেখানে OpenStreetMap থেকে নেওয়া যশোরের আসল রাস্তা ও ভবন ব্যবহার করা হয়েছে।',
   osmAttribution: '© OpenStreetMap contributors',

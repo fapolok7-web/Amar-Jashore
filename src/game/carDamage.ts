@@ -73,7 +73,73 @@ interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: nu
 interface Shard { x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; angle: number; age: number; size: THREE.Vector3; axis: THREE.Vector3 }
 
 /** Untouched shape of every bodywork geometry that has been dented, to beat it out again. */
-interface Shape { position: Float32Array; normal: THREE.TypedArray }
+export interface Shape { position: Float32Array; normal: THREE.TypedArray }
+
+/**
+ * Pushes bodywork in around a point given in the vehicle's own metres; what lies behind it moves along.
+ * Returns the untouched shape, to be handed back on the next blow.
+ */
+export function dentGeometry(geometry: THREE.BufferGeometry, { x, z, inX, inZ }: ImpactSpot, speed: number, heart: number, shape?: Shape): Shape | undefined {
+  const depth = Math.min(0.42, 0.05 + speed * 0.026);
+  const radius = Math.min(1.5, 0.6 + speed * 0.06);
+  const tall = radius * 1.15;
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const p = position.array as Float32Array;
+  let first = Infinity;
+  let last = -1;
+  for (let i = 0, at = 0; i < position.count; i++, at += 3) {
+    const dx = p[at] - x;
+    if (dx > radius || dx < -radius) continue;
+    const dz = p[at + 2] - z;
+    if (dz > radius || dz < -radius) continue;
+    const dy = p[at + 1] - heart;
+    const q = (dx * dx + dz * dz) / (radius * radius) + (dy * dy) / (tall * tall);
+    if (q >= 1) continue;
+    if (!shape) {
+      shape = { position: p.slice(), normal: normal ? normal.array.slice() : new Float32Array(0) };
+    }
+    const [px, py, pz] = [p[at], p[at + 1], p[at + 2]];
+    // Creases: a wave pattern in space, so panels that touch stay together
+    const fall = (1 - q) * (1 - q);
+    const wave = Math.sin(px * 9.1 + py * 6.3) * Math.sin(pz * 8.3 - py * 7.7) + 0.6 * Math.sin(px * 17 - pz * 15 + py * 12);
+    const push = depth * fall * (1 + 0.42 * wave);
+    const buckle = depth * fall * 0.3 * Math.sin(px * 11 + pz * 13);
+    let nx = px + inX * push;
+    let ny = py + buckle;
+    let nz = pz + inZ * push;
+    // However often it is hit, metal only gives so far
+    const [ox, oy, oz] = [shape.position[at], shape.position[at + 1], shape.position[at + 2]];
+    const moved = Math.hypot(nx - ox, ny - oy, nz - oz);
+    if (moved > 0.6) {
+      const back = 0.6 / moved;
+      nx = ox + (nx - ox) * back;
+      ny = oy + (ny - oy) * back;
+      nz = oz + (nz - oz) * back;
+    }
+    p[at] = nx;
+    p[at + 1] = ny;
+    p[at + 2] = nz;
+    if (normal) {
+      const tilt = fall * Math.min(1.1, depth * 4.5);
+      bent.set(
+        normal.getX(i) + tilt * Math.cos(px * 9.1 + py * 6.3) * 0.8 - (inX * dx > 0 ? 0 : inX * tilt * 0.3),
+        normal.getY(i) + tilt * Math.sin(px * 17 - pz * 15 + py * 12) * 0.7,
+        normal.getZ(i) + tilt * Math.cos(pz * 8.3 - py * 7.7) * 0.8,
+      ).normalize();
+      normal.setXYZ(i, bent.x, bent.y, bent.z);
+    }
+    if (i < first) first = i;
+    last = i;
+  }
+  if (last < 0) return shape;
+  for (const attribute of [position, normal]) {
+    if (!attribute) continue;
+    attribute.addUpdateRange(first * attribute.itemSize, (last - first + 1) * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+  return shape;
+}
 
 /** Health of the player's car, and everything it shows: dents, debris, smoke, fire and soot. */
 export class CarDamage {
@@ -140,6 +206,13 @@ export class CarDamage {
     return cost;
   }
 
+  /** Nothing is left of it: an aircraft that hit the ground or a building. */
+  destroy(): void {
+    this.health = 0;
+    this.player.enginePower = 0;
+    this.throwShards(0, -this.player.spec.halfLength * 0.5, 0, 1, SHARDS);
+  }
+
   repair(): void {
     this.health = 100;
     this.smoke = this.flame = this.soot = 0;
@@ -162,69 +235,41 @@ export class CarDamage {
     this.draw();
   }
 
-  /** Pushes the bodywork in around a point given in the car's own metres; what lies behind it moves along. */
-  private dent(geometry: THREE.BufferGeometry, { x, z, inX, inZ }: ImpactSpot, speed: number): void {
-    const depth = Math.min(0.42, 0.05 + speed * 0.026);
-    const radius = Math.min(1.5, 0.6 + speed * 0.06);
-    const heart = Math.min(0.75, this.player.spec.height * 0.42);
-    const tall = radius * 1.15;
-    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
-    const normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
-    const p = position.array as Float32Array;
-    let first = Infinity;
-    let last = -1;
-    let shape = this.shapes.get(geometry);
-    for (let i = 0, at = 0; i < position.count; i++, at += 3) {
-      const dx = p[at] - x;
-      if (dx > radius || dx < -radius) continue;
-      const dz = p[at + 2] - z;
-      if (dz > radius || dz < -radius) continue;
-      const dy = p[at + 1] - heart;
-      const q = (dx * dx + dz * dz) / (radius * radius) + (dy * dy) / (tall * tall);
-      if (q >= 1) continue;
-      if (!shape) {
-        shape = { position: p.slice(), normal: normal ? normal.array.slice() : new Float32Array(0) };
-        this.shapes.set(geometry, shape);
-      }
-      const [px, py, pz] = [p[at], p[at + 1], p[at + 2]];
-      // Creases: a wave pattern in space, so panels that touch stay together
-      const fall = (1 - q) * (1 - q);
-      const wave = Math.sin(px * 9.1 + py * 6.3) * Math.sin(pz * 8.3 - py * 7.7) + 0.6 * Math.sin(px * 17 - pz * 15 + py * 12);
-      const push = depth * fall * (1 + 0.42 * wave);
-      const buckle = depth * fall * 0.3 * Math.sin(px * 11 + pz * 13);
-      let nx = px + inX * push;
-      let ny = py + buckle;
-      let nz = pz + inZ * push;
-      // However often it is hit, metal only gives so far
-      const [ox, oy, oz] = [shape.position[at], shape.position[at + 1], shape.position[at + 2]];
-      const moved = Math.hypot(nx - ox, ny - oy, nz - oz);
-      if (moved > 0.6) {
-        const back = 0.6 / moved;
-        nx = ox + (nx - ox) * back;
-        ny = oy + (ny - oy) * back;
-        nz = oz + (nz - oz) * back;
-      }
-      p[at] = nx;
-      p[at + 1] = ny;
-      p[at + 2] = nz;
-      if (normal) {
-        const tilt = fall * Math.min(1.1, depth * 4.5);
-        bent.set(
-          normal.getX(i) + tilt * Math.cos(px * 9.1 + py * 6.3) * 0.8 - (inX * dx > 0 ? 0 : inX * tilt * 0.3),
-          normal.getY(i) + tilt * Math.sin(px * 17 - pz * 15 + py * 12) * 0.7,
-          normal.getZ(i) + tilt * Math.cos(pz * 8.3 - py * 7.7) * 0.8,
-        ).normalize();
-        normal.setXYZ(i, bent.x, bent.y, bent.z);
-      }
-      if (i < first) first = i;
-      last = i;
+  private dent(geometry: THREE.BufferGeometry, spot: ImpactSpot, speed: number): void {
+    const shape = dentGeometry(geometry, spot, speed, Math.min(0.75, this.player.spec.height * 0.42), this.shapes.get(geometry));
+    if (shape) this.shapes.set(geometry, shape);
+  }
+
+  /** Bits of another vehicle, flying off at a point in the world. */
+  scatter(x: number, y: number, z: number, vx: number, vz: number, count: number, tint: number): void {
+    const tints = [tint, 0x1c1e20, 0xbfd4da, 0x8b9094];
+    for (let i = 0; i < count; i++) {
+      this.addShard(x + (Math.random() - 0.5) * 0.9, y + Math.random() * 0.6, z + (Math.random() - 0.5) * 0.9,
+        vx * (0.4 + Math.random() * 0.5) + (Math.random() - 0.5) * 4, vz * (0.4 + Math.random() * 0.5) + (Math.random() - 0.5) * 4, tints[i % 4], i % 4 === 2);
     }
-    if (last < 0) return;
-    for (const attribute of [position, normal]) {
-      if (!attribute) continue;
-      attribute.addUpdateRange(first * attribute.itemSize, (last - first + 1) * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
+    this.shardMesh.instanceColor!.needsUpdate = true;
+  }
+
+  /** One puff of smoke from a broken vehicle that is not the player's. */
+  smokeAt(x: number, y: number, z: number): void {
+    if (this.puffs.reduce((n, puff) => n + (puff.kind === 0 ? 1 : 0), 0) >= PUFFS - FIRES - 8) return; // the player's own car comes first
+    this.puffs.push({
+      x: x + (Math.random() - 0.5) * 0.5, y, z: z + (Math.random() - 0.5) * 0.5,
+      vx: (Math.random() - 0.5) * 0.5 + 0.35, vy: 1 + Math.random() * 0.7, vz: (Math.random() - 0.5) * 0.5,
+      size: 0.45 + Math.random() * 0.3, grow: 0.7, age: 0, life: 1.7 + Math.random(), kind: 0, turn: Math.random() * 6 + 3 * 7,
+    });
+  }
+
+  private addShard(x: number, y: number, z: number, vx: number, vz: number, tint: number, glass: boolean): void {
+    if (this.shards.length >= SHARDS) this.shards.shift();
+    this.shards.push({
+      x, y, z, vx, vy: 1.5 + Math.random() * 3, vz,
+      spin: (Math.random() - 0.5) * 22, angle: Math.random() * 6, age: 0,
+      size: new THREE.Vector3(0.06 + Math.random() * 0.2, glass ? 0.02 : 0.03, 0.05 + Math.random() * 0.16),
+      axis: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
+    });
+    // Colours sit at fixed places in the pool; the newest piece takes the last one in use
+    this.shardMesh.setColorAt(this.shards.length - 1, color.setHex(tint));
   }
 
   private throwShards(x: number, z: number, inX: number, inZ: number, count: number): void {
@@ -234,23 +279,14 @@ export class CarDamage {
     const velocity = player.getVelocity();
     const tints = [color.set(player.color).getHex(), 0x1c1e20, 0xbfd4da, 0x8b9094];
     for (let i = 0; i < count; i++) {
-      if (this.shards.length >= SHARDS) this.shards.shift();
       const spread = (Math.random() - 0.5) * 1.1;
       const lx = x - inX * 0.1 + inZ * spread;
       const lz = z - inZ * 0.1 - inX * spread;
       const [kick, side] = [-0.6 - Math.random() * 2.6, (Math.random() - 0.5) * 5];
       const vx = inX * kick + inZ * side;
       const vz = inZ * kick - inX * side;
-      const glass = i % 4 === 2;
-      this.shards.push({
-        x: pose.x + lx * cos + lz * sin, y: pose.height + 0.4 + Math.random() * 0.6, z: pose.z - lx * sin + lz * cos,
-        vx: vx * cos + vz * sin + velocity.x * 0.4, vy: 1.5 + Math.random() * 3, vz: -vx * sin + vz * cos + velocity.z * 0.4,
-        spin: (Math.random() - 0.5) * 22, angle: Math.random() * 6, age: 0,
-        size: new THREE.Vector3(0.06 + Math.random() * 0.2, glass ? 0.02 : 0.03, 0.05 + Math.random() * 0.16),
-        axis: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
-      });
-      // Colours sit at fixed places in the pool; the newest piece takes the last one in use
-      this.shardMesh.setColorAt(this.shards.length - 1, color.setHex(tints[i % 4]));
+      this.addShard(pose.x + lx * cos + lz * sin, pose.height + 0.4 + Math.random() * 0.6, pose.z - lx * sin + lz * cos,
+        vx * cos + vz * sin + velocity.x * 0.4, -vx * sin + vz * cos + velocity.z * 0.4, tints[i % 4], i % 4 === 2);
     }
     this.shardMesh.instanceColor!.needsUpdate = true;
   }
@@ -282,7 +318,8 @@ export class CarDamage {
     const { health } = this;
     // A tired engine pulls less; a wreck does not pull at all
     player.enginePower = health <= 0 ? 0 : health < SMOKES ? 0.55 + 0.45 * (health / SMOKES) : 1;
-    const { halfLength, halfWidth, height } = player.spec;
+    const { halfLength, height } = player.spec;
+    const halfWidth = Math.min(player.spec.halfWidth, 1.6); // an aircraft burns along its body, not out on the wings
     const bonnet = Math.min(height * 0.62, 1.15);
 
     if (health < SMOKES) {

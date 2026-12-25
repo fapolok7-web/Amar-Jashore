@@ -118,6 +118,8 @@ export class CityLighting {
   private shadowInterval = 0.12;
   private shadowTime = -Infinity;
   private readonly shadowAnchor = new THREE.Vector2(Infinity, Infinity);
+  private clearNear = 120;
+  private clearFar = 1000;
   private rainActive = false;
   private rainCount = 0;
 
@@ -233,6 +235,8 @@ export class CityLighting {
     fog.color.copy(sky.horizon.value);
     fog.near = night ? 90 : rain ? 60 : golden ? 90 : 120;
     fog.far = quality === 'low' ? (rain ? 420 : 620) : rain ? 620 : night ? 800 : 1000;
+    this.clearNear = fog.near;
+    this.clearFar = fog.far;
 
     // The sky probe supplies most ambient light; the hemisphere lamp fills matte (Lambert) foliage and people
     if (night) {
@@ -334,12 +338,21 @@ export class CityLighting {
     this.rainMesh.instanceMatrix.needsUpdate = true;
   }
 
+  /** From up in the air one sees further. Returns how many times further than from the road. */
+  setAltitude(metres: number): number {
+    const reach = 1 + Math.min(0.75, Math.max(0, metres - 15) / 380);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.clearNear * reach * reach;
+    fog.far = this.clearFar * reach;
+    return reach;
+  }
+
   /** The car's shadow has to move with the car, so while driving it is drawn anew every frame. */
-  follow(x: number, z: number, camera: THREE.Vector3, time: number): void {
+  follow(x: number, z: number, camera: THREE.Vector3, time: number, altitude = 0): void {
     this.sky.position.copy(camera);
     this.sky.material.uniforms.skyTime.value = time;
     const shift = Math.hypot(x - this.shadowAnchor.x, z - this.shadowAnchor.y);
-    if (!this.sun.castShadow || (shift < 0.004 && time - this.shadowTime < this.shadowInterval)) return;
+    if (!this.sun.castShadow || altitude > 90 || (shift < 0.004 && time - this.shadowTime < this.shadowInterval)) return;
     const snap = (this.shadowRange * 2) / this.shadowSize;
     this.shadowAnchor.set(x, z);
     this.shadowTime = time;

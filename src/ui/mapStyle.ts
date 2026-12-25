@@ -7,6 +7,7 @@ export interface MapLayers {
   water: Point2D[][];
   streams: Point2D[][];
   parks: Point2D[][];
+  runway?: { a: Point2D; b: Point2D; width: number };
 }
 
 export const MAP_COLORS = {
@@ -16,6 +17,7 @@ export const MAP_COLORS = {
   minor: '#56676d',
   major: '#c3cdc8',
   casing: '#0f1618',
+  runway: '#93a3a8',
   route: '#2fe0c2',
   target: '#ff6a55',
 } as const;
@@ -76,7 +78,10 @@ export class MapPainter {
   private readonly streams: Shape[];
   private readonly parks: Shape[];
 
+  readonly runway: MapLayers['runway'];
+
   constructor(layers: MapLayers) {
+    this.runway = layers.runway;
     this.minor = tiles(layers.roads.filter((road) => !road.major));
     this.major = tiles(layers.roads.filter((road) => road.major));
     this.water = shapes(layers.water, true);
@@ -110,6 +115,22 @@ export class MapPainter {
         }
       }
     };
+    if (this.runway) {
+      const { a, b, width } = this.runway;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.z);
+      ctx.lineTo(b.x, b.z);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = MAP_COLORS.runway;
+      ctx.lineWidth = Math.max(width, 5 * detail / scale);
+      ctx.stroke();
+      ctx.strokeStyle = MAP_COLORS.casing;
+      ctx.lineWidth = Math.max(width * 0.08, detail / scale);
+      ctx.setLineDash([60, 45]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineCap = 'round';
+    }
     const minorWidth = Math.max(5.5, 1.5 * detail / scale);
     const majorWidth = Math.max(10, 2.6 * detail / scale);
     ctx.strokeStyle = MAP_COLORS.casing;

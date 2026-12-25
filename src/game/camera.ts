@@ -13,6 +13,8 @@ export interface CameraMount {
   hoodHeight?: number;
   hoodForward?: number;
   cockpit?: CockpitMount | null;
+  /** Aircraft: the view from the tip of the nose. */
+  nose?: CockpitMount | null;
 }
 
 /** 0 = chase far, 1 = chase close, 2 = elevated overview, 3 = driver's seat, 4 = bonnet. */
@@ -223,6 +225,41 @@ export class FollowCamera {
     this.clearCamera(x, z, this.currentPos);
     this.currentLook.lerp(this.targetLook, alpha);
     this.place(mount, speedKmh, dt);
+  }
+
+  private flightYaw = 0;
+  private flightRise = 0;
+  private flightLean = 0;
+
+  /** Follows an aircraft: behind its tail at any height, or rigidly with the pilot's head. */
+  updateFlight(
+    at: THREE.Vector3, attitude: { heading: number; pitch: number; bank: number }, distScale: number, dt: number,
+    speedKmh: number, mount: CameraMount,
+  ): void {
+    this.updateLook(dt, speedKmh);
+    const seat = this.mode === COCKPIT ? mount.cockpit : this.mode === HOOD ? mount.nose : null;
+    // dt 0 jumps straight to the aircraft
+    const alpha = dt > 0 ? 1 - Math.exp(-4.2 * dt) : 1;
+    this.flightYaw += Math.atan2(Math.sin(attitude.heading - this.flightYaw), Math.cos(attitude.heading - this.flightYaw)) * alpha;
+    this.flightRise += (attitude.pitch - this.flightRise) * alpha;
+    this.flightLean += (attitude.bank - this.flightLean) * alpha;
+    if (seat) {
+      this.rideCockpit(seat);
+      this.applyLens(speedKmh, dt, 0.12, seat.fov);
+      return;
+    }
+    const [dist, height] = this.mode === 1 ? [16, 3.6] : this.mode === 2 ? [32, 15] : [23, 5.6];
+    const reach = Math.hypot(dist, height) * distScale * this.zoom;
+    const rise = THREE.MathUtils.clamp(Math.atan2(height, dist) - this.flightRise * 0.75 + this.lookPitch, -1.2, 1.45);
+    const yaw = this.flightYaw + this.lookYaw;
+    const flat = Math.cos(rise) * reach;
+    this.targetLook.set(at.x, at.y + 2.4, at.z);
+    this.targetPos.set(at.x + Math.sin(yaw) * flat, Math.max(0.9, at.y + 2.4 + Math.sin(rise) * reach), at.z + Math.cos(yaw) * flat);
+    this.camera.position.copy(this.targetPos);
+    this.currentPos.copy(this.targetPos);
+    this.camera.lookAt(this.targetLook);
+    this.camera.rotateZ(this.flightLean * 0.22 * Math.cos(this.lookYaw));
+    this.applyLens(speedKmh, dt, 0.5, 66);
   }
 
   private spin(point: THREE.Vector3, x: number, z: number, angle: number): void {

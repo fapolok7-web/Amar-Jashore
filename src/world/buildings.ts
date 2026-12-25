@@ -466,13 +466,14 @@ export function buildBuildingMesh(
   let priorX = Infinity;
   let priorZ = Infinity;
   let lastQuality: GraphicsQuality | undefined;
-  function updateVisibility(x: number, z: number, quality: GraphicsQuality): void {
-    if (quality === lastQuality && Math.hypot(x - priorX, z - priorZ) < 24) return;
+  function updateVisibility(x: number, z: number, quality: GraphicsQuality, reach = 1): void {
+    // From the air small steps make no difference, and the jet takes big ones
+    if (quality === lastQuality && Math.hypot(x - priorX, z - priorZ) < (reach > 1.05 ? 70 : 24)) return;
     priorX = x;
     priorZ = z;
     lastQuality = quality;
     const detail = quality === 'high' ? 350 : quality === 'medium' ? 245 : 135;
-    const distance = quality === 'low' ? 500 : 1000;
+    const distance = (quality === 'low' ? 500 : 1000) * reach;
     const shown = new Set<THREE.Object3D>();
     for (const ward of wards) {
       const range = Math.hypot(ward.center.x - x, ward.center.z - z) - ward.radius;

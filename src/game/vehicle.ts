@@ -13,10 +13,11 @@ import {
   type WheelFinish,
 } from '../store/save';
 import { glbVehicles, type CabinMaterial } from './glbVehicleLoader';
+import { FlightModel, JetRig, onRunway, type Runway } from './aircraft';
 import { CockpitGauge, type CockpitSpec } from './cockpit';
 import type { CameraMount } from './camera';
 
-export type VehicleCategory = 'jashore' | 'strada';
+export type VehicleCategory = 'jashore' | 'strada' | 'aircraft';
 
 /** At speed a car answers the wheel more eagerly than its tyres strictly allow, so it can still change lanes quickly. */
 export function steeringBoost(speed: number): number {
@@ -44,7 +45,7 @@ export interface VehicleSpec {
   halfWidth: number;
   halfLength: number;
   height: number;
-  kind: 'sedan' | 'bike' | 'cng' | 'easybike' | 'ambulance' | 'suv' | 'supercar';
+  kind: 'sedan' | 'bike' | 'cng' | 'easybike' | 'ambulance' | 'suv' | 'supercar' | 'jet';
   defaultColor?: string;
   hoodMount?: { hoodHeight: number; hoodForward: number };
   /** Cabin layout of the bundled 3D model. */
@@ -151,6 +152,22 @@ export const VEHICLES: VehicleSpec[] = [
       openWindow: { material: 'Materiais.012', min: [-1.1, 1.15, -4.92], max: [-0.85, 2.15, -3.66] },
     },
   },
+  {
+    id: 'mig_29',
+    name: 'MiG-29 Fighter Jet',
+    nameBn: 'মিগ-২৯ যুদ্ধবিমান',
+    category: 'aircraft',
+    price: 0,
+    maxSpeedKmh: 800,
+    accel: 11,
+    brake: 9,
+    grip: 1,
+    maxSteer: 0.6,
+    halfWidth: 5.6,
+    halfLength: 8.65,
+    height: 4.7,
+    kind: 'jet',
+  },
 ];
 
 /** Local vehicles driven by traffic only; they are not selectable in the garage. */
@@ -177,6 +194,8 @@ export interface VehicleInput {
   throttle: number; // -1..1
   steer: number; // -1 (right) .. +1 (left)
   brake: boolean;
+  /** Aircraft only: +1 raises the nose, -1 lowers it. */
+  pitch?: number;
 }
 
 let contactTexture: THREE.CanvasTexture | undefined;
@@ -1091,6 +1110,8 @@ const BEAM_POWER = 420;
 const BEAM_FULL_AT = 14;
 
 /** Second-order spring used for ride height, pitch and roll. */
+const pivotShift = new THREE.Vector3();
+
 class Spring {
   value = 0;
   private velocity = 0;
@@ -1161,6 +1182,14 @@ export class PlayerVehicle {
   private prevRide = 0;
   private renderAlpha = 1;
   private brakeLights: BrakeLights | null = null;
+  /** Only while the chosen vehicle is an aircraft. */
+  flight: FlightModel | null = null;
+  runway: Runway | null = null;
+  private jet: JetRig | null = null;
+  private contact: THREE.Mesh | null = null;
+  private prevPitch = 0;
+  private prevBank = 0;
+  private flightTime = 0;
 
   /** Set from the weather: wet asphalt has roughly a quarter less grip. */
   wetRoad = false;
@@ -1303,6 +1332,9 @@ export class PlayerVehicle {
     this.wheelFinish = wheelFinish;
     this.graphicsQuality = graphicsQuality;
 
+    this.flight = spec.kind === 'jet' ? new FlightModel(spec.maxSpeedKmh / 3.6, spec.accel) : null;
+    this.jet = null;
+    this.contact = null;
     this.createBody(t.x, t.z, this.heading);
     this.physics.syncNearbyBuildings(t.x, t.z, true);
     if (glbVehicles.isReady(spec.id)) {
@@ -1356,7 +1388,8 @@ export class PlayerVehicle {
     this.disposeCurrentMesh();
     this.gauge?.dispose();
     this.gauge = null;
-    this.mesh.add(vehicleContactShadow(spec.halfWidth * 2.55, spec.halfLength * 2.38));
+    this.contact = vehicleContactShadow(spec.kind === 'jet' ? 7 : spec.halfWidth * 2.55, spec.halfLength * 2.38);
+    this.mesh.add(this.contact);
     this.mesh.add(inst.group);
 
     const beam = new THREE.SpotLight(0xfff1d6, 0, 80, Math.PI / 5.2, 0.85, 1.15);
@@ -1371,6 +1404,7 @@ export class PlayerVehicle {
     this.frontWheels = inst.frontWheels;
     this.wheelRadius = inst.wheelRadius;
     this.sprung = inst.body;
+    this.jet = this.flight ? new JetRig(inst.body) : null;
     this.brakeLights = spec.brakeLamps ? buildBrakeLights(inst.body, spec.brakeLamps) : null;
     if (this.brakeLights) inst.body.add(this.brakeLights.group);
     this.steeringWheel = inst.steeringWheel;
@@ -1398,6 +1432,12 @@ export class PlayerVehicle {
 
   getHoodMount(): CameraMount {
     const { spec } = this;
+    if (this.jet) {
+      return {
+        cockpit: { body: this.jet.body, eye: [0, 3.02, -3.08], tilt: 0.02, fov: 70 },
+        nose: { body: this.jet.body, eye: [0, 2.05, -8.9], tilt: 0.02, fov: 66 },
+      };
+    }
     return {
       hoodHeight: spec.hoodMount?.hoodHeight ?? Math.max(0.92, spec.height * 0.72),
       hoodForward: spec.hoodMount?.hoodForward ?? spec.halfLength * 0.45,
@@ -1409,6 +1449,7 @@ export class PlayerVehicle {
 
   /** Lights the cabin and runs the instruments while the camera sits in the driver's seat. */
   setCockpitView(active: boolean, now: number): void {
+    this.jet?.setSeated(active);
     const glow = active && this.gauge ? (this.nightActive ? 0.07 : 0.3) : 0;
     if (glow !== this.cabinGlow) {
       this.cabinGlow = glow;
@@ -1423,7 +1464,10 @@ export class PlayerVehicle {
   poseForShow(distance: number, time: number): void {
     this.mesh.position.set(0, Math.sin(time * 9) * 0.0025 * Math.min(1, distance * 20), 0);
     this.mesh.rotation.set(0, 0, 0);
+    this.sprung?.position.set(0, 0, 0);
     this.sprung?.rotation.set(0, 0, 0);
+    this.jet?.show(true, 0.35, time);
+    if (this.contact) this.contact.visible = true;
     for (const w of this.wheels) w.rotation.x -= distance / this.wheelRadius;
     for (const w of this.frontWheels) w.rotation.y = 0;
   }
@@ -1432,6 +1476,9 @@ export class PlayerVehicle {
     this.heading = heading;
     this.speedMps = 0;
     this.yawRate = 0;
+    this.flight?.reset();
+    this.body.collider(0).setEnabled(true);
+    this.prevPitch = this.prevBank = 0;
     this.body.setTranslation({ x, y: this.spec.height * 0.45 + 0.22, z }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -1504,6 +1551,10 @@ export class PlayerVehicle {
 
   /** Applies tyre, engine and brake forces for one physics step. Call before the world steps. */
   updateControl(input: VehicleInput, dt: number, sensitivity: number): void {
+    if (this.flight) {
+      this.fly(this.flight, input, dt);
+      return;
+    }
     const pos = this.body.translation();
     this.physics.syncNearbyBuildings(pos.x, pos.z);
     this.readBodyRotation();
@@ -1609,6 +1660,49 @@ export class PlayerVehicle {
     }
   }
 
+  /** One step of an aircraft: the same solid body as a car, carried at the height the wings hold it. */
+  private fly(flight: FlightModel, input: VehicleInput, dt: number): void {
+    const pos = this.body.translation();
+    // High above the roofs there is nothing to run into
+    if (flight.altitude < 90) this.physics.syncNearbyBuildings(pos.x, pos.z);
+    this.readBodyRotation();
+    this.prevX = pos.x;
+    this.prevZ = pos.z;
+    this.prevHeading = this.heading;
+    this.prevRide = this.ride.value;
+    this.prevPitch = flight.pitch;
+    this.prevBank = flight.bank;
+
+    const paved = this.runway !== null && onRunway(this.runway, pos.x, pos.z);
+    const surface = paved ? 0.045 : this.roadGrid.surfaceHeight(pos.x, pos.z);
+    this.isOffRoad = flight.onGround && !paved && surface === 0;
+    if (flight.onGround && !paved && surface === 0 && this.water?.contains(pos.x, pos.z)) flight.crash();
+
+    // The wreck passes nothing on to the physics any more; it only has to come down on whatever is below
+    if (flight.wrecked) this.body.collider(0).setEnabled(false);
+    let roof: number | undefined;
+    if (flight.wrecked || (!flight.onGround && flight.altitude < 150)) {
+      const top = flight.altitude + 1.5;
+      const { rapier, world } = this.physics;
+      const below = world.castRay(new rapier.Ray({ x: pos.x, y: top, z: pos.z }, { x: 0, y: -1, z: 0 }), top + 1, true, undefined, undefined, undefined, this.body);
+      roof = below ? Math.max(0, top - below.timeOfImpact) : 0;
+      // The solver only pushes sideways, so coming down through a roof has to be caught here
+      if (roof > 0.5 && flight.altitude < roof) flight.crash();
+    }
+    this.speedMps = flight.step({ throttle: input.throttle, steer: input.steer, brake: input.brake, pitch: input.pitch ?? 0 },
+      dt, this.speedMps, { x: pos.x, z: pos.z, heading: this.heading, smooth: paved || surface > 0, roof }, this.enginePower);
+    this.yawRate = flight.yawRate;
+    this.ride.snap((flight.onGround ? THREE.MathUtils.lerp(this.ride.value, surface, 0.25) : surface) + flight.altitude);
+
+    const along = this.speedMps * Math.cos(flight.pitch);
+    this.commandedX = -Math.sin(this.heading) * along;
+    this.commandedZ = -Math.cos(this.heading) * along;
+    this.body.setTranslation({ x: pos.x, y: this.spec.height * 0.45 + 0.22 + flight.altitude, z: pos.z }, true);
+    this.body.setLinvel({ x: this.commandedX, y: 0, z: this.commandedZ }, true);
+    this.body.setAngvel({ x: 0, y: this.yawRate, z: 0 }, true);
+    this.flightTime += dt;
+  }
+
   private updateSuspension(
     x: number, z: number, sin: number, cos: number, wheelbase: number, inWater: boolean, dt: number,
   ): void {
@@ -1638,7 +1732,36 @@ export class PlayerVehicle {
     this.speedMps = -vel.x * Math.sin(this.heading) - vel.z * Math.cos(this.heading);
     this.blowX = vel.x - this.commandedX;
     this.blowZ = vel.z - this.commandedZ;
-    return Math.hypot(this.blowX, this.blowZ);
+    const blow = Math.hypot(this.blowX, this.blowZ);
+    if (!this.flight) return blow;
+    const before = Math.hypot(this.commandedX, this.commandedZ);
+    this.speedMps = THREE.MathUtils.clamp(this.speedMps, 0, before) / Math.cos(this.flight.pitch);
+    if (this.flight.wrecked || blow < (this.flight.onGround ? 6 : 2)) return Math.min(blow, before);
+    // At flying speed the solver would fling it out of the wall; it breaks up where it struck instead
+    this.flight.crash();
+    this.speedMps = 0;
+    this.body.setTranslation({ x: this.prevX, y: this.body.translation().y, z: this.prevZ }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    return Math.min(blow, before);
+  }
+
+  /** The latest blow in world terms: where it landed, the way it pushed, and how heavy this vehicle is (tonnes). */
+  worldBlow({ x, z }: ImpactSpot): { x: number; z: number; dirX: number; dirZ: number } {
+    const here = this.body.translation();
+    const [sin, cos] = [Math.sin(this.heading), Math.cos(this.heading)];
+    const force = Math.hypot(this.blowX, this.blowZ) || 1;
+    return { x: here.x + x * cos + z * sin, z: here.z - x * sin + z * cos, dirX: -this.blowX / force, dirZ: -this.blowZ / force };
+  }
+
+  get mass(): number {
+    return this.spec.halfLength > 4.5 ? 11 : this.spec.halfLength > 2.7 ? 2.8 : 1.9;
+  }
+
+  /** What was struck gave way, so part of the speed lost against it is kept after all. */
+  carryOn(dirX: number, dirZ: number, speed: number): void {
+    const vel = this.body.linvel();
+    this.body.setLinvel({ x: vel.x + dirX * speed, y: 0, z: vel.z + dirZ * speed }, true);
+    this.speedMps = -(vel.x + dirX * speed) * Math.sin(this.heading) - (vel.z + dirZ * speed) * Math.cos(this.heading);
   }
 
   /** Where the blow of the latest physics step landed on the bodywork. */
@@ -1706,6 +1829,22 @@ export class PlayerVehicle {
     this.renderAlpha = alpha;
     const pose = this.getRenderPose();
     this.mesh.position.set(pose.x, pose.height, pose.z);
+    if (this.flight) {
+      const { flight } = this;
+      const pitch = this.prevPitch + (flight.pitch - this.prevPitch) * alpha;
+      const bank = this.prevBank + (flight.bank - this.prevBank) * alpha;
+      this.mesh.rotation.set(0, pose.heading, 0);
+      if (this.sprung) {
+        // Turns about its middle in the air, and about its wheels on the runway
+        const pivot = Math.min(1, flight.altitude / 4) * 2;
+        this.sprung.rotation.set(pitch, 0, bank);
+        this.sprung.position.set(0, pivot, 0).sub(pivotShift.set(0, pivot, 0).applyEuler(this.sprung.rotation));
+      }
+      this.jet?.show(flight.gearDown, flight.lever, this.flightTime);
+      if (this.contact) this.contact.visible = flight.altitude < 1.5;
+      if (this.nightActive && this.headlights.length && flight.altitude < 40) this.dimBeamAtWalls(pose);
+      return;
+    }
     this.mesh.rotation.set(this.slopePitch.value, pose.heading, this.slopeRoll.value, 'YXZ');
     this.sprung?.rotation.set(this.bodyPitch.value, 0, this.bodyRoll.value);
     if (this.nightActive && this.headlights.length) this.dimBeamAtWalls(pose);

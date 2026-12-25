@@ -991,7 +991,7 @@ export function buildRoadMeshes(
   roadGrid: RoadSpatialGrid;
   trafficRoads: TrafficRoad[];
   setRoadAtmosphere: (mode: TimeOfDay) => void;
-  updateVisibility: (x: number, z: number, quality: GraphicsQuality) => void;
+  updateVisibility: (x: number, z: number, quality: GraphicsQuality, reach?: number) => void;
 } {
   const tileSize = 384;
   const tiers: RoadTier[] = ['major', 'secondary', 'local', 'path'];
@@ -1264,8 +1264,8 @@ export function buildRoadMeshes(
   /** Fine detail (paint, kerbs, corner fillets) stops well before the asphalt itself does. */
   const reach = new Map(group.children.map((child) => [child,
     /markings|curbs|corners|sidewalks/.test(child.name) ? 0.45 : /path|local/.test(child.name) ? 0.7 : 1]));
-  const updateVisibility = (x: number, z: number, quality: GraphicsQuality): void => {
-    const far = quality === 'low' ? 560 : 960;
+  const updateVisibility = (x: number, z: number, quality: GraphicsQuality, further = 1): void => {
+    const far = (quality === 'low' ? 560 : 960) * further;
     keepNear(group, (child) => {
       const { center, radius } = (child as THREE.Mesh).geometry.boundingSphere!;
       return Math.hypot(center.x - x, center.z - z) - radius < far * reach.get(child)!;

@@ -23,6 +23,7 @@ import { RepairShopLayer, nearestShop, onPlot, repairShops } from './world/repai
 import { buildCollectorateAndCulverts } from './world/collectorateAndCulverts';
 import { PlaceMarkersManager, projectPlaces, type WorldPlace } from './world/places';
 import { PhysicsWorld } from './game/physics';
+import { pointInPolygon } from './world/geometry';
 import { ObstacleIndex } from './world/obstacles';
 import { WaterIndex } from './world/waterIndex';
 import { PlayerVehicle, VEHICLES, getVehicleSpec, type ImpactSpot } from './game/vehicle';
@@ -38,6 +39,7 @@ import { TrafficManager } from './game/traffic';
 import { WorldPropsManager } from './game/worldProps';
 import { LivingWorldManager } from './game/livingWorld';
 import { CantonmentGarrison } from './game/cantonment';
+import { onRunway, runwaySpot, type Runway } from './game/aircraft';
 import { setCrowdView } from './game/people';
 import { CityLighting } from './world/lighting';
 import { freeze } from './world/instances';
@@ -52,7 +54,8 @@ import {
 import { t } from './i18n/translations';
 import { intro } from './ui/intro';
 import { GameScreens, type ScreenName } from './ui/screens';
-import { GameHud, isTouchDevice } from './ui/hud';
+import { GameHud } from './ui/hud';
+import { askPhoneView, fillPhoneScreen, isPhone, isTouchDevice, usesTouch, type PhoneView } from './ui/phoneView';
 import { FullMapModal } from './ui/fullMap';
 import { MapPainter } from './ui/mapStyle';
 import { Showroom } from './game/showroom';
@@ -92,9 +95,13 @@ async function bootstrap() {
 
   let save = loadSave();
 
+  /** Timed missions run on the roads, so there a car stands in for the jet. */
+  let needsCar = false;
+
   function syncPlayerAppearance(): void {
+    const chosen = getVehicleSpec(save.selectedVehicle);
     player.setAppearance(
-      getVehicleSpec(save.selectedVehicle),
+      needsCar && chosen.kind === 'jet' ? VEHICLES[0] : chosen,
       save.selectedColor,
       save.selectedLivery,
       save.selectedFinish,
@@ -108,18 +115,16 @@ async function bootstrap() {
   const screens = new GameScreens(save, {
     onOpenWorld: () => {
       audio.unlock();
-      const openWorldMission =
-        missions.find((m) => m.config.type === 'freeride') ?? missions[0];
-      startMission(openWorldMission);
+      void leaveMenu(missions.find((m) => m.config.type === 'freeride') ?? missions[0], true);
     },
     onStartFreeOrFirst: () => {
       audio.unlock();
-      startMission(missions[0]);
+      void leaveMenu(missions[0]);
     },
     onContinue: () => {
       audio.unlock();
       const idx = missions.findIndex((m) => !save.missionProgress[m.config.id]?.completed);
-      startMission(missions[idx >= 0 ? idx : 0]);
+      void leaveMenu(missions[idx >= 0 ? idx : 0]);
     },
     onNavigate: (screen) => {
       audio.unlock();
@@ -129,6 +134,10 @@ async function bootstrap() {
         activeMission = null;
         routeLine.setRoute(null);
         markers.setTargetBeacon(null, null);
+        if (needsCar) {
+          needsCar = false;
+          syncPlayerAppearance();
+        }
       }
       screens.showScreen(screen);
     },
@@ -145,7 +154,7 @@ async function bootstrap() {
     onPlayMission: (missionId) => {
       audio.unlock();
       const found = missions.find((m) => m.config.id === missionId);
-      if (found) startMission(found);
+      if (found) void leaveMenu(found);
     },
     onSelectVehicle: (vehicleId) => {
       save.selectedVehicle = vehicleId;
@@ -379,11 +388,22 @@ async function bootstrap() {
   );
   player.syncMesh();
   scene.add(player.mesh);
+  const strip = (data.infrastructure ?? []).find((item) => item.kind === 'runway');
+  const [runwayA, runwayB] = strip
+    ? [strip.coords[0], strip.coords[strip.coords.length - 1]].map(([lat, lon]) => projection.project(lat, lon))
+    : [{ x: -6005, z: -2643 }, { x: -5084, z: -421 }];
+  const runway: Runway = { a: runwayA, b: runwayB, width: strip?.width ?? 45 };
+  player.runway = runway;
+  const aprons = (data.infrastructure ?? []).filter((item) => item.kind === 'apron')
+    .map((item) => item.coords.map(([lat, lon]) => projection.project(lat, lon)));
   syncPlayerAppearance();
   physics.syncNearbyBuildings(spawnOrigin.x, spawnOrigin.z, true);
 
   const traffic = new TrafficManager(trafficRoads, streets.signals);
   traffic.attachPhysics(physics);
+  traffic.onBreak = (x, y, z, vx, vz, force, tint) => damage.scatter(x, y, z, vx, vz, Math.min(16, Math.round(force * 1.4)), tint);
+  traffic.onSmoke = (x, y, z) => damage.smokeAt(x, y, z);
+  traffic.onCrash = (force, mass) => audio.playCrash(Math.min(1.4, force / 8), mass);
   scene.add(traffic.group);
 
   const bare = daratanaPaving(projection);
@@ -403,7 +423,7 @@ async function bootstrap() {
     obstacles,
     water,
     data.waterways.filter((way) => way.isArea).map((way) => way.coords.map(([lat, lon]) => projection.project(lat, lon))),
-    (x, z) => farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
+    (x, z) => onRunway(runway, x, z, 1) || aprons.some((apron) => pointInPolygon({ x, z }, apron)) || farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
     [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection), ...chanchraRoadTrees(projection)],
   );
   worldProps.bake(renderer);
@@ -428,6 +448,7 @@ async function bootstrap() {
     water: data.waterways.filter((way) => way.isArea).map((way) => outline(way.coords)),
     streams: data.waterways.filter((way) => !way.isArea).map((way) => outline(way.coords)),
     parks: data.parks.map((park) => outline(park.coords)),
+    runway,
   });
   const hud = new GameHud(mapPainter, places, shops, {
     onRepair: () => towToRepairShop(),
@@ -464,6 +485,9 @@ async function bootstrap() {
   let routeRefreshAccum = 0;
   let impactCooldown = 0;
   let lastBlow = 0;
+  let wreckTime = 0;
+  let toldLiftOff = false;
+  const jetSpot = new THREE.Vector3();
   const damage = new CarDamage(player);
   scene.add(damage.group);
 
@@ -490,6 +514,14 @@ async function bootstrap() {
       return;
     }
     const pos = player.getPosition();
+    if (player.flight) {
+      // Up there the way is a straight line
+      currentRoute = null;
+      routeLine.setRoute(null);
+      markers.setTargetBeacon(target.x, target.z);
+      fullMap.updateRoute(null);
+      return;
+    }
     const res = nav.findShortestRoute(pos.x, pos.z, target.x, target.z);
     currentRoute = res.points;
     routeLine.setRoute(currentRoute);
@@ -497,16 +529,91 @@ async function bootstrap() {
     fullMap.updateRoute(currentRoute);
   }
 
-  /** On a phone the browser's own bars go away and the view turns sideways, where the phone allows it. */
-  function fillPhoneScreen(): void {
-    if (!isTouchDevice() || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
-    document.documentElement.requestFullscreen({ navigationUI: 'hide' })
-      .then(() => (screen.orientation as ScreenOrientation & { lock?: (to: string) => Promise<void> }).lock?.('landscape'))
-      .catch(() => undefined); // not allowed here: the game plays the same inside the page
+  /** How this phone is held; asked before the first drive, and again on every "Start driving". */
+  let phoneView: PhoneView | null = null;
+
+  async function leaveMenu(mission: ResolvedMission, ask = false): Promise<void> {
+    if (isPhone() && (ask || !phoneView)) {
+      const chosen = await askPhoneView(save.settings.language, phoneView ?? 'landscape');
+      if (!chosen) return;
+      phoneView = chosen;
+    }
+    startMission(mission);
+  }
+
+  /** Puts the jet at the start of the airport's runway, as new and with its engines idling. */
+  function lineUpOnRunway(): void {
+    const spot = runwaySpot(runway);
+    player.resetAt(spot.x, spot.z, spot.heading);
+    damage.repair();
+    wreckTime = 0;
+    toldLiftOff = false;
+    impactCooldown = 0.6;
+    traffic.reset();
+    traffic.update(0, spot.x, spot.z, spot.heading);
+    followCam.resetLook();
+    followJet(0);
+    hud.showToast(usesTouch() ? t(save.settings.language).flyStartTouch : t(save.settings.language).flyStart, 6500);
+    if (getActiveTarget()) recomputeRoute();
+  }
+
+  function followJet(dt: number): void {
+    const { flight } = player;
+    if (!flight) return;
+    const pose = player.getRenderPose();
+    followCam.updateFlight(jetSpot.set(pose.x, pose.height, pose.z), { heading: pose.heading, pitch: flight.pitch, bank: flight.bank },
+      save.settings.cameraDistance, dt, player.getSpeedKmh(), player.getHoodMount());
+  }
+
+  /** What only an aircraft needs each frame: take-off hints, landings, crashes and the edge of the map. */
+  function watchFlight(dt: number): void {
+    const { flight } = player;
+    if (!flight) return;
+    const strings = t(save.settings.language);
+    if (damage.wrecked && !flight.wrecked) flight.crash();
+    const fast = flight.onGround && player.speedMps > 67;
+    if (fast && !toldLiftOff && !flight.wrecked) {
+      toldLiftOff = true;
+      hud.showToast(usesTouch() ? strings.flyLiftOffTouch : strings.flyLiftOff, 4000);
+    }
+    if (!flight.onGround) toldLiftOff = true;
+    for (const event of flight.takeEvents()) {
+      const { x, z } = player.getPosition();
+      if (event === 'landed') hud.showToast(onRunway(runway, x, z, 5) ? strings.jetLanded : strings.jetHard);
+      if (event === 'landed' || event === 'hard') audio.playLanding(event === 'hard' ? 9 : 4);
+      if (event === 'hard') {
+        hud.showToast(strings.jetHard);
+        damage.hit(14, { x: 0, z: 0, inX: 0, inZ: 1 });
+      }
+      if (event === 'crash') {
+        damage.destroy();
+        audio.playCrash(2, 6);
+        hud.showToast(strings.jetCrashed, 5000);
+      }
+    }
+    wreckTime = flight.wrecked ? wreckTime + dt : 0;
+    if (wreckTime > 5.5) {
+      lineUpOnRunway();
+      return;
+    }
+    const { x, z } = player.getPosition();
+    const [half, deep] = [ground.width / 2, ground.depth / 2];
+    const beyond = Math.max(Math.abs(x - ground.center.x) - half, Math.abs(z - ground.center.z) - deep);
+    if (flight.home ? beyond < -500 : beyond > -120 && !flight.onGround) {
+      flight.home = flight.home ? null : { x: ground.center.x, z: ground.center.z };
+      if (flight.home) hud.showToast(strings.mapEdge, 3500);
+    }
   }
 
   function startMission(mission: ResolvedMission): void {
-    fillPhoneScreen();
+    if (phoneView) void fillPhoneScreen(phoneView);
+    const onRoads = mission.config.type !== 'freeride';
+    if (onRoads !== needsCar) {
+      needsCar = onRoads;
+      if (getVehicleSpec(save.selectedVehicle).kind === 'jet') syncPlayerAppearance();
+    }
+    hud.setFlying(player.flight !== null);
+    livingWorld.runwayTaken = player.flight !== null;
     activeMission = mission;
     waypointIdx = 0;
     customWaypoint = null;
@@ -549,6 +656,8 @@ async function bootstrap() {
     hud.setCameraMode(followCam.mode, false);
     hud.show();
     screens.showScreen('playing');
+    if (player.flight) lineUpOnRunway();
+    else if (onRoads && getVehicleSpec(save.selectedVehicle).kind === 'jet') hud.showToast(t(save.settings.language).jetFreeOnly, 4500);
   }
 
   function finishMission(success: boolean, reason?: string): void {
@@ -615,6 +724,11 @@ async function bootstrap() {
     if (getActiveTarget()) recomputeRoute();
   }
 
+  function tellFire(): void {
+    const strings = t(save.settings.language);
+    hud.showToast(usesTouch() ? strings.carOnFireTouch : strings.carOnFire, 5000);
+  }
+
   function repairCar(): void {
     damage.repair();
     audio.playRepair();
@@ -624,6 +738,10 @@ async function bootstrap() {
   /** Has the car brought to the nearest repair shop, where it is made as new. */
   function towToRepairShop(): void {
     if (screens.getScreen() !== 'playing' || fullMap.isOpen()) return;
+    if (player.flight) {
+      lineUpOnRunway();
+      return;
+    }
     const pos = player.getPosition();
     const { spot } = nearestShop(shops, pos.x, pos.z);
     player.resetAt(spot.x, spot.z, spot.heading);
@@ -992,17 +1110,28 @@ async function bootstrap() {
       let steer = hud.touchInput.steer;
       let brake = false;
 
-      if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
-      else if (keys.has('KeyS') || keys.has('ArrowDown')) throttle = -1;
+      const flying = player.flight !== null;
+      let pitch = hud.touchInput.pitch;
+      if (flying && keys.has('ArrowUp')) pitch = 1;
+      else if (flying && keys.has('ArrowDown')) pitch = -1;
+
+      if (keys.has('KeyW') || (!flying && keys.has('ArrowUp'))) throttle = 1;
+      else if (keys.has('KeyS') || (!flying && keys.has('ArrowDown'))) throttle = -1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) steer = 1;
       else if (keys.has('KeyD') || keys.has('ArrowRight')) steer = -1;
-      const stop = brakePedal(hud.touchInput.brake || keys.has('Space'), hud.touchInput.brake, dt);
-      if (stop.throttle || stop.brake) ({ throttle, brake } = stop);
+      if (flying) {
+        if (hud.touchInput.brake) throttle = -1;
+        brake = keys.has('Space');
+      } else {
+        const stop = brakePedal(hud.touchInput.brake || keys.has('Space'), hud.touchInput.brake, dt);
+        if (stop.throttle || stop.brake) ({ throttle, brake } = stop);
+      }
 
       let maxImpact = 0;
       let struck: { mass: number } | null = null;
       let blow: ImpactSpot | null = null;
-      const input = { throttle, steer, brake };
+      let strike: ReturnType<typeof player.worldBlow> | null = null;
+      const input = { throttle, steer, brake, pitch };
       const alpha = physics.advance(
         dt,
         (step) => player.updateControl(input, step, save.settings.sensitivity),
@@ -1010,17 +1139,23 @@ async function bootstrap() {
           const impact = player.resolveStep();
           if (impact <= maxImpact) return;
           maxImpact = impact;
-          if (impact > 1.6) blow = player.impactSpot();
+          if (impact > 1.6) {
+            blow = player.impactSpot();
+            strike = player.worldBlow(blow);
+          }
         },
       );
       player.syncMesh(alpha);
+      const altitude = player.flight?.altitude ?? 0;
+      const low = altitude < 4;
+      watchFlight(dt);
       const pos = player.getRenderPose();
 
       const intact = damage.health > 0;
       damage.update(dt);
-      if (intact && damage.wrecked) hud.showToast(t(save.settings.language).carOnFire, 5000);
+      if (intact && damage.wrecked && !flying) tellFire();
       audio.setFire(damage.health <= 0 ? 1 : damage.health <= 15 ? 0.4 : 0);
-      if (damage.health < 100 && onPlot(nearestShop(shops, pos.x, pos.z), pos.x, pos.z)) repairCar();
+      if (damage.health < 100 && !flying && onPlot(nearestShop(shops, pos.x, pos.z), pos.x, pos.z)) repairCar();
 
       const handleCrash = (intensity: number) => {
         audio.playCrash(intensity, struck?.mass);
@@ -1034,9 +1169,13 @@ async function bootstrap() {
       };
 
       // Impact is the speed lost within one physics step: 1.5 m/s is a scrape, 12 m/s a serious crash
-      if (maxImpact > 0.35) {
+      if (maxImpact > 0.35 && low) {
         struck = traffic.reportPlayerHit(pos.x, pos.z, player.heading, player.spec.halfWidth, player.spec.halfLength,
-          player.getVelocity(), maxImpact);
+          player.getVelocity(), maxImpact, strike, player.mass);
+        if (struck && strike && !flying) {
+          const { dirX, dirZ } = strike as ReturnType<typeof player.worldBlow>;
+          player.carryOn(dirX, dirZ, maxImpact * 0.8 * player.mass / (player.mass + struck.mass));
+        }
       }
       // One crash rings on for a few steps: only a much harder blow counts again at once
       if (blow && (impactCooldown <= 0 || maxImpact > lastBlow * 1.6)) {
@@ -1044,7 +1183,7 @@ async function bootstrap() {
         lastBlow = maxImpact;
         const before = damage.health;
         damage.hit(maxImpact, blow);
-        if (before > 0 && damage.wrecked) hud.showToast(t(save.settings.language).carOnFire, 5000);
+        if (before > 0 && damage.wrecked && !flying) tellFire();
         handleCrash(Math.min(2, maxImpact / 7));
       }
       if (player.waterTime > 1.7) {
@@ -1055,9 +1194,9 @@ async function bootstrap() {
       setCrowdView(followCam.camera);
       streets.update(pos.x, pos.z, totalTime, save.settings.graphics);
       traffic.update(dt, pos.x, pos.z, player.heading);
-      const knocked = worldProps.strike(pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity());
+      const knocked = low && worldProps.strike(pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity());
       if (knocked) audio.playPersonHit(knocked);
-      worldProps.update(dt, totalTime, pos.x, pos.z, player.getSpeedKmh() / 3.6);
+      worldProps.update(dt, totalTime, pos.x, pos.z, player.getSpeedKmh() / 3.6, altitude);
       livingWorld.update(totalTime, pos.x, pos.z);
       garrison.update(totalTime, pos.x, pos.z);
       workshops.update(totalTime, pos.x, pos.z);
@@ -1068,7 +1207,8 @@ async function bootstrap() {
       const seated = followCam.mode === 3 && Boolean(mount.cockpit);
       player.setCockpitView(seated, now);
       markers.setCockpitView(seated);
-      followCam.updateChase(
+      if (flying) followJet(dt);
+      else followCam.updateChase(
         pos.x,
         pos.z,
         pos.heading,
@@ -1077,8 +1217,9 @@ async function bootstrap() {
         player.getSpeedKmh(),
         mount,
       );
-      traffic.clearView(followCam.camera.position, pos.x, pos.z);
-      audio.updateEngine(player.getSpeedKmh(), true, player.spec.kind);
+      if (!flying) traffic.clearView(followCam.camera.position, pos.x, pos.z);
+      audio.updateEngine(player.getSpeedKmh(), !flying, player.spec.kind);
+      audio.updateJet(player.flight?.lever ?? 0, player.getSpeedKmh(), player.flight !== null && !player.flight.wrecked);
 
       // Mission progress & route updates
       routeRefreshAccum += dt;
@@ -1088,7 +1229,7 @@ async function bootstrap() {
       }
 
       // Discover landmarks in Free Ride (and everywhere as a nice bonus)
-      if (activeMission.config.type === 'freeride') {
+      if (activeMission.config.type === 'freeride' && altitude < 60) {
         for (const pl of places) {
           const access = roadAccess.get(pl.id) ?? pl;
           if (Math.min(Math.hypot(pl.x - pos.x, pl.z - pos.z), Math.hypot(access.x - pos.x, access.z - pos.z)) < 28 &&
@@ -1104,7 +1245,7 @@ async function bootstrap() {
 
       // Check waypoint / destination arrival
       const target = getActiveTarget();
-      if (target && Math.hypot(target.x - pos.x, target.z - pos.z) < 24) {
+      if (target && Math.hypot(target.x - pos.x, target.z - pos.z) < (flying ? 150 : 24)) {
         if (customWaypoint && customWaypoint.name === target.name) {
           customWaypoint = null;
           audio.playCoin();
@@ -1169,9 +1310,16 @@ async function bootstrap() {
             ? `${strings.discovered}: ${save.discoveredPlaces.length}/${places.length}`
             : null,
         nearbyPlaceName,
+        flight: player.flight && {
+          altitude,
+          lever: player.flight.lever,
+          climb: player.flight.climb,
+          warning: player.flight.stalled && altitude > 25 && !player.flight.wrecked ? strings.stall : null,
+        },
       });
     } else {
       audio.updateEngine(0, false, player.spec.kind);
+      audio.updateJet(0, 0, false);
       audio.setFire(0);
     }
 
@@ -1193,12 +1341,14 @@ async function bootstrap() {
       const pos = player.getPosition();
       const { x, z } = followCam.camera.position;
       const quality = save.settings.graphics;
-      updateBuildingLod(x, z, quality);
-      if (Math.hypot(x - streamX, z - streamZ) > 12 || quality !== streamQuality) {
+      const altitude = player.flight?.altitude ?? 0;
+      const reach = lighting.setAltitude(altitude);
+      updateBuildingLod(x, z, quality, reach);
+      if (Math.hypot(x - streamX, z - streamZ) > (altitude > 60 ? 45 : 12) || quality !== streamQuality) {
         streamX = x;
         streamZ = z;
         streamQuality = quality;
-        updateRoadLod(x, z, quality);
+        updateRoadLod(x, z, quality, reach);
         civicParks.update(x, z);
         divider.update(x, z);
         railways.update(x, z);
@@ -1206,7 +1356,7 @@ async function bootstrap() {
       }
       publicSpaces.update(x, z, save.settings.graphics, totalTime);
       terrain.updateWater(totalTime);
-      lighting.follow(pos.x, pos.z, followCam.camera.position, totalTime);
+      lighting.follow(pos.x, pos.z, followCam.camera.position, totalTime, altitude);
       postFx.render(scene, followCam.camera);
       if (isPlaying) adaptResolution(frameTime);
     }

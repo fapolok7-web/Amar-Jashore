@@ -215,6 +215,44 @@ export class AudioEngine {
     }
   }
 
+  private jet: { roar: GainNode; low: BiquadFilterNode; whine: OscillatorNode; whineGain: GainNode } | null = null;
+
+  /** Two jet engines: a roar that opens up with the lever, and the whine of the turbines above it. */
+  updateJet(lever: number, speedKmh: number, active: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (!active || !this.sfxEnabled) {
+      this.jet?.roar.gain.setTargetAtTime(0, now, 0.12);
+      this.jet?.whineGain.gain.setTargetAtTime(0, now, 0.12);
+      return;
+    }
+    if (!this.jet) {
+      if (!this.hitBus() || !this.noise) return;
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      const roar = ctx.createGain();
+      roar.gain.value = 0;
+      source.connect(low).connect(roar).connect(ctx.destination);
+      source.start();
+      const whine = ctx.createOscillator();
+      whine.type = 'triangle';
+      const whineGain = ctx.createGain();
+      whineGain.gain.value = 0;
+      whine.connect(whineGain).connect(ctx.destination);
+      whine.start();
+      this.jet = { roar, low, whine, whineGain };
+    }
+    const rush = Math.min(1, speedKmh / 800);
+    this.jet.low.frequency.setTargetAtTime(170 + lever * 620 + rush * 500, now, 0.15);
+    this.jet.roar.gain.setTargetAtTime(0.045 + lever * 0.15 + rush * 0.035, now, 0.12);
+    this.jet.whine.frequency.setTargetAtTime(620 + lever * 1250, now, 0.3);
+    this.jet.whineGain.gain.setTargetAtTime(0.006 + lever * 0.006, now, 0.2);
+  }
+
   updateEngine(speedKmh: number, active: boolean, vehicleKind: string): void {
     if (!this.ctx || !this.engineOsc || !this.engineFilter || !this.engineGain) return;
     const now = this.ctx.currentTime;
