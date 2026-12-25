@@ -27,7 +27,7 @@ export interface Face {
 interface Surface { positions: number[]; normals: number[]; colors: number[] }
 
 const ATLAS_W = 2048;
-const ATLAS_H = 3072;
+const ATLAS_H = 4096;
 
 /** Lettering for every landmark, in one picture. */
 export class SignAtlas {

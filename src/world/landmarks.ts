@@ -11,6 +11,7 @@ import { PALBARI_ROAD } from './palbariRoad';
 import { ARABPUR_ROAD } from './arabpurRoad';
 import { AIRPORT_ROAD } from './airportRoad';
 import { BYPASS_ROAD } from './bypassRoad';
+import { CHANCHRA_ROAD } from './chanchraRoad';
 import { inset, landmarkMaterials, LandmarkKit, SignAtlas, type Face } from './landmarkKit';
 
 /**
@@ -526,7 +527,7 @@ export const LANDMARKS: Record<string, Landmark> = {
   ...PALBARI_ROAD,
   ...ARABPUR_ROAD,
   ...AIRPORT_ROAD,
-  ...BYPASS_ROAD,
+  ...BYPASS_ROAD, ...CHANCHRA_ROAD,
   'relation/19956261#0': { height: 12.4, roof: 12.05, far: 0xa9bcc6, build: educationBoard },
 };
 

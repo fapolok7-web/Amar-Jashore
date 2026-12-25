@@ -701,7 +701,7 @@ export class GameScreens {
             Map data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${s.osmAttribution}</a>
           </p>
           <p class="osm-about-link">
-            Mujib Road, Daratana, Jail Road, Palbari Road, Arabpur Road and bypass buildings modelled after street photos by <a href="https://www.mapillary.com/app/user/Shafayat_808" target="_blank" rel="noopener noreferrer">Shafayat_808</a>,
+            Mujib Road, Daratana, Jail Road, Palbari Road, Arabpur Road, bypass and Chanchra Road buildings modelled after street photos by <a href="https://www.mapillary.com/app/user/Shafayat_808" target="_blank" rel="noopener noreferrer">Shafayat_808</a>,
             <a href="https://www.mapillary.com/app/user/mozammel" target="_blank" rel="noopener noreferrer">mozammel</a>
             and <a href="https://www.mapillary.com/app/user/SamsulArafin" target="_blank" rel="noopener noreferrer">SamsulArafin</a>
             on <a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary</a>,
@@ -720,7 +720,7 @@ export class GameScreens {
     this.panelContainer.innerHTML = `
       <div class="menu-card compact">
         <h2>${s.pause}</h2>
-        <p class="pause-tip">${s.pauseTip}</p>
+        <p class="pause-tip">${matchMedia('(pointer: coarse)').matches ? s.pauseTipTouch : s.pauseTip}</p>
         <div class="stack-btns">
           <button class="ui-btn primary lg" id="pause-resume">${icon('play')}${s.resume}</button>
           <button class="ui-btn secondary" id="pause-restart">${icon('retry')}${s.restart}</button>

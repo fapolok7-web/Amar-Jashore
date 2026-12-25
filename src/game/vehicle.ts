@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildBrakeLights, type BrakeLampSpec } from './brakeLights';
+import { buildBrakeLights, type BrakeLampSpec, type BrakeLights } from './brakeLights';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from './physics';
 import type { RoadSpatialGrid } from '../world/roads';
@@ -117,7 +117,7 @@ export const VEHICLES: VehicleSpec[] = [
     height: 1.62,
     kind: 'suv',
     defaultColor: '#2f6552',
-    brakeLamps: { material: 'Atto2:mk_EmissiveSG1', behind: 1.6, low: 0.9, high: 1.6, lift: 0.05 },
+    brakeLamps: { material: 'Atto2:mk_EmissiveSG1', behind: 1.6, low: 0.9, high: 1.32, lift: 0.05 },
     hoodMount: { hoodHeight: 1.42, hoodForward: 1.45 },
     cockpit: {
       eye: [0.4, 1.29, 0.02], tilt: 0.12,
@@ -1160,7 +1160,7 @@ export class PlayerVehicle {
   private prevHeading = 0;
   private prevRide = 0;
   private renderAlpha = 1;
-  private brakeLights: THREE.Mesh | null = null;
+  private brakeLights: BrakeLights | null = null;
 
   /** Set from the weather: wet asphalt has roughly a quarter less grip. */
   wetRoad = false;
@@ -1372,7 +1372,7 @@ export class PlayerVehicle {
     this.wheelRadius = inst.wheelRadius;
     this.sprung = inst.body;
     this.brakeLights = spec.brakeLamps ? buildBrakeLights(inst.body, spec.brakeLamps) : null;
-    if (this.brakeLights) inst.body.add(this.brakeLights);
+    if (this.brakeLights) inst.body.add(this.brakeLights.group);
     this.steeringWheel = inst.steeringWheel;
     this.cabinMaterials = inst.cabinMaterials;
     this.cabinGlow = 0;
@@ -1459,6 +1459,7 @@ export class PlayerVehicle {
     this.nightActive = isNight;
     this.popupTarget = isNight ? 1 : 0;
     this.applyHeadlightState();
+    this.brakeLights?.set(false, isNight, false, 1);
   }
 
   private syncRotationToBody(): void {
@@ -1476,6 +1477,12 @@ export class PlayerVehicle {
 
   getSpeedKmh(): number {
     return Math.abs(this.speedMps) * 3.6;
+  }
+
+  /** Metres per second, negative while backing. */
+  getForwardSpeed(): number {
+    const v = this.body.linvel();
+    return -v.x * Math.sin(this.heading) - v.z * Math.cos(this.heading);
   }
 
   /** Pose used for drawing: blended between the last two physics steps. */
@@ -1545,7 +1552,8 @@ export class PlayerVehicle {
     }
     if (inWater) drive *= 0.15;
     drive *= this.enginePower;
-    if (this.brakeLights) this.brakeLights.visible = input.brake || (throttle < -0.05 && forward > 0.4) || (throttle > 0.05 && forward < -0.4);
+    const slowing = input.brake || (throttle < -0.05 && forward > 0.4) || (throttle > 0.05 && forward < -0.4);
+    this.brakeLights?.set(slowing, this.nightActive, throttle < -0.05 && !slowing, dt);
     drive = THREE.MathUtils.clamp(drive, -tyreAccel, tyreAccel);
     braking = Math.min(braking, tyreAccel * BRAKE_BITE);
 

@@ -29,6 +29,7 @@ interface TrafficAgent {
   radius: number;
   minRoadWidth: number;
   halfW: number;
+  height: number;
   halfL: number;
   mass: number;
   body?: RAPIER.RigidBody;
@@ -397,7 +398,7 @@ export class TrafficManager {
         currentSpeed: 2.7,
         radius: kind === 'bus' || kind === 'truck' || kind === 'army_truck' || kind === 'army_apc' ? 2.65 : kind === 'van' ? 1.95 : kind === 'sedan' ? 1.55 : 1.03,
         minRoadWidth: kind === 'bus' || kind === 'truck' ? 6.3 : kind === 'van' ? 5.0 : 0,
-        halfW: FOOTPRINT[kind][0], halfL: FOOTPRINT[kind][1], mass: FOOTPRINT[kind][3],
+        halfW: FOOTPRINT[kind][0], height: FOOTPRINT[kind][2] * 2, halfL: FOOTPRINT[kind][1], mass: FOOTPRINT[kind][3],
         body: this.physics?.createMover(FOOTPRINT[kind][0], FOOTPRINT[kind][2], FOOTPRINT[kind][1]),
         shoveX: 0, shoveZ: 0, shoveVx: 0, shoveVz: 0, shoveYaw: 0, stunned: 0, blockedFor: 0,
       });
@@ -471,7 +472,7 @@ export class TrafficManager {
   reportPlayerHit(
     x: number, z: number, heading: number, halfW: number, halfL: number,
     velocity: { x: number; z: number }, impact: number,
-  ): boolean {
+  ): { mass: number } | null {
     let struck: TrafficAgent | undefined;
     let best = 0.55;
     for (const agent of this.agents) {
@@ -481,7 +482,7 @@ export class TrafficManager {
       best = gap;
       struck = agent;
     }
-    if (!struck) return false;
+    if (!struck) return null;
     const { mesh } = struck;
     let dx = mesh.position.x - x;
     let dz = mesh.position.z - z;
@@ -494,7 +495,23 @@ export class TrafficManager {
     struck.shoveYaw += THREE.MathUtils.clamp((dx * Math.cos(mesh.rotation.y) - dz * Math.sin(mesh.rotation.y)) * push * 0.05, -0.4, 0.4);
     struck.stunned = 2.6;
     struck.currentSpeed = 0;
-    return true;
+    return struck;
+  }
+
+  /** A tall vehicle queueing right behind the player would fill the screen: leave it out while it stands before the lens. */
+  clearView(camera: THREE.Vector3, playerX: number, playerZ: number): void {
+    for (const agent of this.agents) {
+      const { position, rotation } = agent.mesh;
+      const [sin, cos] = [Math.sin(rotation.y), Math.cos(rotation.y)];
+      let hidden = false;
+      for (let t = 0; t <= 0.6 && !hidden; t += 0.15) {
+        const dx = camera.x + (playerX - camera.x) * t - position.x;
+        const dz = camera.z + (playerZ - camera.z) * t - position.z;
+        hidden = camera.y + (1.2 - camera.y) * t < agent.height + 0.4 &&
+          Math.abs(dx * cos - dz * sin) < agent.halfW + 0.5 && Math.abs(dx * sin + dz * cos) < agent.halfL + 0.5;
+      }
+      agent.mesh.visible = !hidden;
+    }
   }
 
   update(dt: number, playerX: number, playerZ: number, heading: number, onPlayerBump?: (intensity: number) => void): void {

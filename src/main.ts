@@ -14,6 +14,7 @@ import { jailRoadEastPaving, jailRoadEastTrees } from './world/jailRoadEast';
 import { palbariRoadPaving, palbariRoadTrees } from './world/palbariRoad';
 import { MUSEUM_GROUND } from './world/airportRoad';
 import { bypassRoadPaving, bypassRoadTrees } from './world/bypassRoad';
+import { buildChanchraDivider, chanchraRoadPaving, chanchraRoadTrees } from './world/chanchraRoad';
 import { arabpurRoadPaving, arabpurRoadTrees } from './world/arabpurRoad';
 import { mujibRoadTrees } from './world/mujibRoad';
 import { ArmyDrill, towardsAirport } from './game/armyDrill';
@@ -51,7 +52,7 @@ import {
 import { t } from './i18n/translations';
 import { intro } from './ui/intro';
 import { GameScreens, type ScreenName } from './ui/screens';
-import { GameHud } from './ui/hud';
+import { GameHud, isTouchDevice } from './ui/hud';
 import { FullMapModal } from './ui/fullMap';
 import { MapPainter } from './ui/mapStyle';
 import { Showroom } from './game/showroom';
@@ -391,6 +392,7 @@ async function bootstrap() {
   const palbariRoadBare = palbariRoadPaving(projection);
   const arabpurRoadBare = arabpurRoadPaving(projection);
   const bypassRoadBare = bypassRoadPaving(projection);
+  const chanchraRoadBare = chanchraRoadPaving(projection);
   const worldProps = new WorldPropsManager(
     data.parks,
     trafficRoads,
@@ -401,11 +403,14 @@ async function bootstrap() {
     obstacles,
     water,
     data.waterways.filter((way) => way.isArea).map((way) => way.coords.map(([lat, lon]) => projection.project(lat, lon))),
-    (x, z) => farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
-    [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection)],
+    (x, z) => farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
+    [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection), ...chanchraRoadTrees(projection)],
   );
   worldProps.bake(renderer);
   scene.add(worldProps.group);
+  worldProps.onLanding = (force) => audio.playLanding(force);
+  const divider = buildChanchraDivider(projection, obstacles, worldProps.treeModels.coconut, worldProps.foliage);
+  scene.add(divider.group);
 
   const missions = await loadMissions(places);
   const roadAccess = new Map(places.map((place) => {
@@ -492,7 +497,16 @@ async function bootstrap() {
     fullMap.updateRoute(currentRoute);
   }
 
+  /** On a phone the browser's own bars go away and the view turns sideways, where the phone allows it. */
+  function fillPhoneScreen(): void {
+    if (!isTouchDevice() || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => (screen.orientation as ScreenOrientation & { lock?: (to: string) => Promise<void> }).lock?.('landscape'))
+      .catch(() => undefined); // not allowed here: the game plays the same inside the page
+  }
+
   function startMission(mission: ResolvedMission): void {
+    fillPhoneScreen();
     activeMission = mission;
     waypointIdx = 0;
     customWaypoint = null;
@@ -706,7 +720,9 @@ async function bootstrap() {
 
   function setRenderResolution(): void {
     const quality = save.settings.graphics;
-    const maxDpr = quality === 'low' ? 1 : quality === 'medium' ? 1 : 1.25;
+    // Phones pack three pixels where a laptop has one: spend about as many on their small screen, or it looks blurred
+    const phoneDpr = Math.sqrt((quality === 'low' ? 0.5e6 : quality === 'medium' ? 0.85e6 : 1.25e6) / (window.innerWidth * window.innerHeight));
+    const maxDpr = isTouchDevice() ? Math.max(1, Math.min(2, phoneDpr)) : quality === 'high' ? 1.25 : 1;
     const pixelRatio = Math.min(window.devicePixelRatio, maxDpr) * renderScale;
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -741,6 +757,7 @@ async function bootstrap() {
     setRoadAtmosphere(cfg.timeOfDay);
     setBuildingsNightMode(isNight);
     streets.setNightMode(isNightOrRain);
+    divider.setNightMode(isNightOrRain);
     farms.setNightMode(isNight);
     workshops.setNightMode(isNightOrRain);
     damage.setNightMode(isNight);
@@ -753,7 +770,7 @@ async function bootstrap() {
 
   // Built once and never moved
   for (const layer of [roadsGroup, terrain.group, buildingsGroup, railways.group, streets.group, publicSpaces.group,
-    civicParks.group, workshops.group, farms.group, drill.group, worldProps.group]) freeze(layer);
+    civicParks.group, divider.group, workshops.group, farms.group, drill.group, worldProps.group]) freeze(layer);
 
   // Placed after the trees so posts and parked vehicles find clear ground
   const garrison = new CantonmentGarrison(trafficRoads, roadGrid, colliderGrid, water, obstacles);
@@ -865,18 +882,31 @@ async function bootstrap() {
   canvas.addEventListener('webglcontextrestored', () => location.reload());
 
   // Mouse / touch free look: drag to turn the view all the way around, wheel to zoom, double-click to reset
+  const fingers = new Map<number, { x: number; y: number }>();
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button > 2) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     followCam.looking = true;
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add('looking');
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!followCam.looking) return;
-    if (screens.getScreen() === 'playing') followCam.look(e.movementX, e.movementY);
-    else showroom.dragYaw += e.movementX * 0.006;
+    const finger = fingers.get(e.pointerId);
+    if (!finger) return;
+    const [dx, dy, before] = [e.clientX - finger.x, e.clientY - finger.y, spread()];
+    finger.x = e.clientX;
+    finger.y = e.clientY;
+    if (screens.getScreen() !== 'playing') showroom.dragYaw += dx * 0.006;
+    else if (fingers.size > 1) followCam.zoomBy((before - spread()) * 3.5);
+    else followCam.look(dx, dy);
   });
-  const endLook = () => {
+  const endLook = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    if (fingers.size) return;
     followCam.looking = false;
     canvas.classList.remove('looking');
   };
@@ -927,6 +957,21 @@ async function bootstrap() {
     postFx.render(showroom.scene, showroom.camera);
   }
 
+  /** The brake pedal: slows the car, holds it still, and backs up if it is pressed again (or kept down) once stopped. */
+  const pedal = { down: false, backing: false, still: 0 };
+  function brakePedal(pressed: boolean, foot: boolean, dt: number): { throttle: number; brake: boolean } {
+    const forward = player.getForwardSpeed();
+    if (!pressed) pedal.backing = false;
+    else if (!pedal.down) pedal.backing = forward < 0.6;
+    pedal.still = pressed && forward < 0.5 ? pedal.still + dt : 0;
+    if (foot && pedal.still > 0.45) pedal.backing = true;
+    pedal.down = pressed;
+    if (!pressed) return { throttle: 0, brake: false };
+    if (pedal.backing) return { throttle: -1, brake: false };
+    // The on-screen pedal is the foot brake; the space bar locks the rear wheels as a handbrake
+    return foot && forward > 0.6 ? { throttle: -1, brake: false } : { throttle: 0, brake: true };
+  }
+
   function frame(now: number) {
     requestAnimationFrame(frame);
     const frameTime = now - lastTime;
@@ -945,15 +990,17 @@ async function bootstrap() {
       // Gather keyboard + mobile touch controls
       let throttle = hud.touchInput.throttle;
       let steer = hud.touchInput.steer;
-      let brake = hud.touchInput.brake;
+      let brake = false;
 
       if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
       else if (keys.has('KeyS') || keys.has('ArrowDown')) throttle = -1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) steer = 1;
       else if (keys.has('KeyD') || keys.has('ArrowRight')) steer = -1;
-      if (keys.has('Space')) brake = true;
+      const stop = brakePedal(hud.touchInput.brake || keys.has('Space'), hud.touchInput.brake, dt);
+      if (stop.throttle || stop.brake) ({ throttle, brake } = stop);
 
       let maxImpact = 0;
+      let struck: { mass: number } | null = null;
       let blow: ImpactSpot | null = null;
       const input = { throttle, steer, brake };
       const alpha = physics.advance(
@@ -976,7 +1023,7 @@ async function bootstrap() {
       if (damage.health < 100 && onPlot(nearestShop(shops, pos.x, pos.z), pos.x, pos.z)) repairCar();
 
       const handleCrash = (intensity: number) => {
-        audio.playCrash(intensity);
+        audio.playCrash(intensity, struck?.mass);
         if (activeMission?.config.maxDamage !== undefined) {
           integrity = Math.max(0, integrity - Math.round(10 + intensity * 12));
           // Broken parcels cannot be mended; a broken car can
@@ -988,7 +1035,7 @@ async function bootstrap() {
 
       // Impact is the speed lost within one physics step: 1.5 m/s is a scrape, 12 m/s a serious crash
       if (maxImpact > 0.35) {
-        traffic.reportPlayerHit(pos.x, pos.z, player.heading, player.spec.halfWidth, player.spec.halfLength,
+        struck = traffic.reportPlayerHit(pos.x, pos.z, player.heading, player.spec.halfWidth, player.spec.halfLength,
           player.getVelocity(), maxImpact);
       }
       // One crash rings on for a few steps: only a much harder blow counts again at once
@@ -1008,7 +1055,9 @@ async function bootstrap() {
       setCrowdView(followCam.camera);
       streets.update(pos.x, pos.z, totalTime, save.settings.graphics);
       traffic.update(dt, pos.x, pos.z, player.heading);
-      worldProps.update(dt, totalTime, pos.x, pos.z);
+      const knocked = worldProps.strike(pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity());
+      if (knocked) audio.playPersonHit(knocked);
+      worldProps.update(dt, totalTime, pos.x, pos.z, player.getSpeedKmh() / 3.6);
       livingWorld.update(totalTime, pos.x, pos.z);
       garrison.update(totalTime, pos.x, pos.z);
       workshops.update(totalTime, pos.x, pos.z);
@@ -1028,6 +1077,7 @@ async function bootstrap() {
         player.getSpeedKmh(),
         mount,
       );
+      traffic.clearView(followCam.camera.position, pos.x, pos.z);
       audio.updateEngine(player.getSpeedKmh(), true, player.spec.kind);
 
       // Mission progress & route updates
@@ -1150,6 +1200,7 @@ async function bootstrap() {
         streamQuality = quality;
         updateRoadLod(x, z, quality);
         civicParks.update(x, z);
+        divider.update(x, z);
         railways.update(x, z);
         terrain.update(x, z);
       }

@@ -74,6 +74,9 @@ function write(element: HTMLElement, text: string): void {
   if (element.textContent !== text) element.textContent = text;
 }
 
+/** Driven with fingers: phones and tablets, not a laptop that merely has a touchscreen. */
+export const isTouchDevice = (): boolean => window.matchMedia('(pointer: coarse)').matches;
+
 export class GameHud {
   readonly root: HTMLElement;
   private readonly speedEl: HTMLElement;
@@ -215,8 +218,8 @@ export class GameHud {
           </div>
         </div>
         <div class="touch-right">
-          <button class="touch-btn touch-brake" id="touch-brake">BRAKE</button>
-          <button class="touch-btn touch-gas" id="touch-gas">GAS</button>
+          <button class="touch-btn touch-brake" id="touch-brake"><i></i><span></span></button>
+          <button class="touch-btn touch-gas" id="touch-gas"><i></i><span></span></button>
         </div>
       </div>
     `;
@@ -266,42 +269,38 @@ export class GameHud {
   }
 
   private bindTouchControls(): void {
-    const bindHold = (
-      el: Element | null,
-      onDown: () => void,
-      onUp: () => void,
-    ) => {
-      if (!el) return;
-      el.addEventListener('pointerdown', (e) => {
+    /** Two buttons under one thumb: whichever half it rests on is pressed, so it can slide across without lifting. */
+    const bindPair = (wrap: HTMLElement, first: HTMLElement, second: HTMLElement, apply: (a: boolean, b: boolean) => void) => {
+      const thumbs = new Map<number, HTMLElement>();
+      const refresh = () => {
+        const held = [...thumbs.values()];
+        for (const button of [first, second]) button.classList.toggle('held', held.includes(button));
+        apply(held.includes(first), held.includes(second));
+      };
+      const place = (e: PointerEvent) => {
+        thumbs.set(e.pointerId, e.clientX < (first.getBoundingClientRect().right + second.getBoundingClientRect().left) / 2 ? first : second);
+        refresh();
+      };
+      wrap.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        onDown();
+        wrap.setPointerCapture(e.pointerId);
+        place(e);
       });
-      const release = () => onUp();
-      el.addEventListener('pointerup', release);
-      el.addEventListener('pointercancel', release);
-      el.addEventListener('pointerleave', release);
+      wrap.addEventListener('pointermove', (e) => { if (thumbs.has(e.pointerId)) place(e); });
+      const lift = (e: PointerEvent) => { if (thumbs.delete(e.pointerId)) refresh(); };
+      wrap.addEventListener('pointerup', lift);
+      wrap.addEventListener('pointercancel', lift);
+      wrap.addEventListener('lostpointercapture', lift);
     };
-
-    bindHold(
-      this.root.querySelector('#touch-left'),
-      () => { this.touchInput.steer = 1; },
-      () => { if (this.touchInput.steer > 0) this.touchInput.steer = 0; },
-    );
-    bindHold(
-      this.root.querySelector('#touch-right'),
-      () => { this.touchInput.steer = -1; },
-      () => { if (this.touchInput.steer < 0) this.touchInput.steer = 0; },
-    );
-    bindHold(
-      this.root.querySelector('#touch-gas'),
-      () => { this.touchInput.throttle = 1; },
-      () => { this.touchInput.throttle = 0; },
-    );
-    bindHold(
-      this.root.querySelector('#touch-brake'),
-      () => { this.touchInput.brake = true; },
-      () => { this.touchInput.brake = false; },
-    );
+    const el = (selector: string) => this.root.querySelector<HTMLElement>(selector)!;
+    bindPair(this.steerButtonsWrap, el('#touch-left'), el('#touch-right'), (left, right) => {
+      this.touchInput.steer = Number(left) - Number(right);
+    });
+    bindPair(el('.touch-right'), el('#touch-brake'), el('#touch-gas'), (brake, gas) => {
+      this.touchInput.brake = brake;
+      this.touchInput.throttle = gas ? 1 : 0;
+    });
+    this.touchWrap.addEventListener('contextmenu', (e) => e.preventDefault());
 
     // Drag steer pad
     const knob = this.root.querySelector('#steer-knob') as HTMLElement;
@@ -352,8 +351,11 @@ export class GameHud {
     this.setCameraMode(this.cameraMode, false);
 
     // A laptop with a touchscreen still drives with its keyboard, so only a finger-first device gets the pedals
-    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900;
-    this.touchWrap.classList.toggle('hidden', !isTouchDevice);
+    const touch = isTouchDevice() || window.innerWidth <= 900;
+    this.touchWrap.classList.toggle('hidden', !touch);
+    this.root.classList.toggle('touch', touch);
+    this.root.querySelector('#touch-brake span')!.textContent = strings.brakePedal;
+    this.root.querySelector('#touch-gas span')!.textContent = strings.gasPedal;
     this.steerButtonsWrap.classList.toggle('hidden', controlType !== 'buttons');
     this.steerPadWrap.classList.toggle('hidden', controlType !== 'wheel');
   }
@@ -448,6 +450,7 @@ export class GameHud {
     }
 
     if (p.targetName && p.targetX !== null && p.targetZ !== null) {
+      this.root.classList.remove('no-target');
       write(this.targetEl, p.targetName);
       const dx = p.targetX - p.playerX;
       const dz = p.targetZ - p.playerZ;
@@ -460,6 +463,7 @@ export class GameHud {
       this.arrowEl.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
       this.arrowEl.style.opacity = '1';
     } else {
+      this.root.classList.add('no-target');
       write(this.targetEl, t(this.lang).tapPlaceWaypoint);
       write(this.distEl, '');
       this.arrowEl.style.opacity = '0.35';

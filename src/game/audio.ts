@@ -1,3 +1,15 @@
+/**
+ * Recordings packed one after another in /media/hits.wav: [start, length] in seconds. All CC0 from OpenGameArt:
+ * shouts from "Male Grunt/Yelling sounds" by HaelDB, the rest from "75 CC0 breaking / falling / hit sfx" by rubberduck.
+ */
+const RECORDINGS = {
+  shout: [[0, 0.908], [0.958, 1.107], [2.115, 1.487], [3.652, 1.237], [4.939, 1.596], [6.585, 0.92], [7.555, 1.177], [8.782, 1.307], [10.139, 1.021], [11.21, 0.599]],
+  thud: [[11.859, 0.469], [12.378, 0.2]],
+  metal: [[12.627, 0.19], [12.866, 0.17], [13.086, 0.569], [13.705, 0.688]],
+  glass: [[14.443, 0.609], [15.101, 0.629], [15.78, 0.718]],
+  crunch: [[16.548, 0.389], [16.987, 0.728]],
+} as const;
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private engineOsc: OscillatorNode | null = null;
@@ -30,6 +42,7 @@ export class AudioEngine {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.setupEngineNodes();
+      void this.loadRecordings();
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().then(() => {
@@ -269,33 +282,159 @@ export class AudioEngine {
     }
   }
 
-  playCrash(intensity = 1): void {
-    if (!this.sfxEnabled) return;
-    this.unlock();
-    if (!this.ctx) return;
+  private hits: DynamicsCompressorNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private lastShout = -1;
+  private recordings: AudioBuffer | null = null;
+  private readonly lastTake: Partial<Record<keyof typeof RECORDINGS, number>> = {};
 
-    const now = this.ctx.currentTime;
-    const vol = Math.min(0.22, 0.07 + intensity * 0.08);
-    const bufSize = Math.floor(this.ctx.sampleRate * 0.22);
-    const buffer = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.35));
+  /** Fetched after the first tap, so it never holds up the loading screen. */
+  private async loadRecordings(): Promise<void> {
+    try {
+      const response = await fetch('/media/hits.wav');
+      if (response.ok) this.recordings = await this.ctx!.decodeAudioData(await response.arrayBuffer());
+    } catch {
+      // Offline or unsupported: crashes keep their synthesized thump
     }
+  }
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 420;
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+  /** Plays one of the recordings of a kind, never the same one twice running, at a slightly different pitch each time. */
+  private play(kind: keyof typeof RECORDINGS, out: AudioNode, at: number, volume: number, pitch = 1): void {
+    if (!this.recordings) return;
+    const takes = RECORDINGS[kind];
+    const last = this.lastTake[kind];
+    let take = Math.floor(Math.random() * (last === undefined ? takes.length : takes.length - 1));
+    if (last !== undefined && take >= last) take++;
+    this.lastTake[kind] = take;
+    const source = this.ctx!.createBufferSource();
+    source.buffer = this.recordings;
+    source.playbackRate.value = pitch * (0.94 + Math.random() * 0.14);
+    const gain = this.ctx!.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(out);
+    source.start(at, takes[take][0], takes[take][1]);
+  }
 
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(now);
+  /** Everything that bangs goes through one limiter, so a pile-up stays loud without distorting. */
+  private hitBus(): AudioNode | null {
+    if (!this.sfxEnabled) return null;
+    this.unlock();
+    const { ctx } = this;
+    if (!ctx) return null;
+    if (!this.hits) {
+      this.hits = ctx.createDynamicsCompressor();
+      this.hits.threshold.value = -5;
+      this.hits.ratio.value = 5;
+      this.hits.attack.value = 0.012;
+      this.hits.release.value = 0.12;
+      const level = ctx.createGain();
+      level.gain.value = 1;
+      this.hits.connect(level).connect(ctx.destination);
+      this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    return this.hits;
+  }
+
+  /** A tone sliding from one pitch to another while it dies away. */
+  private tone(out: AudioNode, at: number, type: OscillatorType, from: number, to: number, volume: number, seconds: number): void {
+    const osc = this.ctx!.createOscillator();
+    const gain = this.ctx!.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, at);
+    osc.frequency.exponentialRampToValueAtTime(to, at + seconds);
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.linearRampToValueAtTime(volume, at + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+    osc.connect(gain).connect(out);
+    osc.start(at);
+    osc.stop(at + seconds + 0.02);
+  }
+
+  /** A burst of noise through a filter that sweeps from one frequency to another. */
+  private burst(out: AudioNode, at: number, type: BiquadFilterType, from: number, to: number, volume: number, seconds: number, rise = 0.003): void {
+    const source = this.ctx!.createBufferSource();
+    source.buffer = this.noise;
+    source.loop = true;
+    const filter = this.ctx!.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = type === 'bandpass' ? 1.4 : 0.7;
+    filter.frequency.setValueAtTime(from, at);
+    filter.frequency.exponentialRampToValueAtTime(to, at + seconds);
+    const gain = this.ctx!.createGain();
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.linearRampToValueAtTime(volume, at + rise);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+    source.connect(filter).connect(gain).connect(out);
+    source.start(at, Math.random() * 0.5);
+    source.stop(at + seconds + 0.02);
+  }
+
+  /** `mass` in tonnes when the car ran into another vehicle: that one rings, breaks glass and complains. */
+  playCrash(intensity = 1, mass?: number): void {
+    const out = this.hitBus();
+    if (!out) return;
+    const now = this.ctx!.currentTime;
+    const force = Math.min(1, 0.3 + intensity * 0.42);
+    this.tone(out, now, 'sine', 125, 38, 0.55 * force, 0.3);
+    this.burst(out, now, 'lowpass', 2600, 240, 0.5 * force, 0.28);
+    this.play('crunch', out, now, 0.7 * force);
+    if (mass === undefined) return;
+
+    // A heavier vehicle rings lower
+    const pitch = 1.08 / (1 + Math.min(9, mass) * 0.035);
+    this.play('metal', out, now, 0.9 * force, pitch);
+    this.play('metal', out, now + 0.09, 0.55 * force, pitch * 0.85);
+    if (intensity > 0.6 && mass > 0.3) this.play('glass', out, now + 0.06, 0.55 * force);
+    // And then the driver has something to say about it
+    const reply = now + 0.55 + Math.random() * 0.25;
+    if (mass < 0.3) {
+      for (let i = 0; i < 5; i++) this.tone(out, reply + i * 0.085, 'sine', 2150, 2120, 0.09, 0.2);
+    } else {
+      const note = mass > 4 ? 205 : mass < 1 ? 460 : 345;
+      for (const start of [0, 0.2]) for (const ratio of [1, 1.26]) {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = 'square';
+        osc.frequency.value = note * ratio;
+        const length = start ? 0.42 : 0.12;
+        gain.gain.setValueAtTime(0.0001, reply + start);
+        gain.gain.linearRampToValueAtTime(0.024, reply + start + 0.012);
+        gain.gain.setValueAtTime(0.024, reply + start + length);
+        gain.gain.linearRampToValueAtTime(0.0001, reply + start + length + 0.04);
+        osc.connect(gain).connect(out);
+        osc.start(reply + start);
+        osc.stop(reply + start + length + 0.05);
+      }
+    }
+  }
+
+  /** A thump on the bonnet, a shout, and the air rushing past. */
+  playPersonHit(speed: number): void {
+    const out = this.hitBus();
+    if (!out) return;
+    const now = this.ctx!.currentTime;
+    const force = Math.min(1, 0.45 + speed / 28);
+    this.tone(out, now, 'sine', 190, 48, 0.6 * force, 0.2);
+    this.burst(out, now, 'lowpass', 1500, 180, 0.5 * force, 0.13);
+    this.play('thud', out, now, 0.8 * force);
+    const air = Math.min(1.35, 0.45 + speed * 0.045);
+    this.burst(out, now + 0.05, 'bandpass', 420, 1700, 0.16 * force, air, air * 0.5);
+    if (now - this.lastShout < 0.22) return;
+    this.lastShout = now;
+    this.play('shout', out, now + 0.06, 0.5);
+  }
+
+  playLanding(force: number): void {
+    if (force < 1.5) return;
+    const out = this.hitBus();
+    if (!out) return;
+    const now = this.ctx!.currentTime;
+    const volume = Math.min(0.42, force * 0.045);
+    this.tone(out, now, 'sine', 120, 45, volume, 0.15);
+    this.burst(out, now, 'lowpass', 900, 150, volume, 0.12);
+    this.play('thud', out, now, volume * 1.3, 0.85);
   }
 
   /** Two bursts of an impact wrench, then a chime. */

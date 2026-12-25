@@ -26,7 +26,12 @@ interface Pedestrian {
   phase: number;
   direction: number;
   height: number;
+  /** Set from the moment a car hits them until they are back on their path. */
+  tumble?: Tumble;
 }
+/** A knocked-over walker: flies, bounces, lies a moment, gets up and hurries back. Position is the middle of the body. */
+interface Tumble { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; pitch: number; spin: number; down: number; up: number }
+const MIDDLE = 0.9;
 interface GrassTuft { matrix: THREE.Matrix4; tint: THREE.Color }
 
 const MAX_TREES = 11_000;
@@ -56,6 +61,8 @@ export class WorldPropsManager {
   private priorZ = Infinity;
   private pedCheck = 0;
   private nextWalk = 0;
+  /** Called with the landing speed when someone hits the ground. */
+  onLanding: (force: number) => void = () => undefined;
   readonly treeCount: number;
 
   constructor(
@@ -409,7 +416,85 @@ export class WorldPropsManager {
     this.pedCheck = 0;
   }
 
-  update(dt: number, time: number, x: number, z: number): void {
+  /** Throws anyone standing in front of a moving car. Returns the fastest blow in m/s, 0 if nobody was touched. */
+  strike(x: number, z: number, heading: number, halfW: number, halfL: number, velocity: { x: number; z: number }): number {
+    const speed = Math.hypot(velocity.x, velocity.z);
+    if (speed < 3) return 0;
+    const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
+    let hardest = 0;
+    for (const p of this.pedestrians) {
+      if (!p.path || p.tumble) continue;
+      const [dx, dz] = [p.x - x, p.z - z];
+      const side = dx * cos - dz * sin;
+      if (Math.abs(side) > halfW + 0.28 || Math.abs(dx * sin + dz * cos) > halfL + 0.3) continue;
+      const throwSpeed = Math.min(20, speed * 0.85);
+      const aside = side / halfW * throwSpeed * 0.22;
+      p.tumble = {
+        x: p.x, y: p.path.y + MIDDLE, z: p.z,
+        vx: velocity.x / speed * throwSpeed + cos * aside, vy: Math.min(9.5, 2.8 + speed * 0.28), vz: velocity.z / speed * throwSpeed - sin * aside,
+        yaw: heading, pitch: 0, spin: -(4 + Math.min(9, speed * 0.4)), down: 0, up: 0,
+      };
+      hardest = Math.max(hardest, speed);
+    }
+    return hardest;
+  }
+
+  private updateTumble(p: Pedestrian, t: Tumble, dt: number, home: Point2D, ground: number): void {
+    if (t.up >= 1) {
+      // Back on their feet and off to the path at a run
+      const [dx, dz] = [home.x - t.x, home.z - t.z];
+      const far = Math.hypot(dx, dz);
+      const pace = Math.min(far, 3.4 * dt);
+      if (far < 0.2) { p.tumble = undefined; return; }
+      t.x += dx / far * pace;
+      t.z += dz / far * pace;
+      p.phase += dt * 13;
+      [p.x, p.z] = [t.x, t.z];
+      this.crowd.place(p.id, t.x, ground, t.z, Math.atan2(-dx, -dz), p.phase, 0.8, p.height);
+      return;
+    }
+    const lying = ground + 0.16;
+    const flying = t.y > lying || t.vy > 0;
+    if (flying) {
+      t.vy -= 14 * dt;
+      t.y += t.vy * dt;
+      t.pitch += t.spin * dt;
+      p.phase += dt * 16;
+      if (t.y <= lying) {
+        t.y = lying;
+        this.onLanding(-t.vy);
+        const bounces = t.vy < -4;
+        t.vy = bounces ? -t.vy * 0.32 : 0;
+        t.spin *= 0.4;
+        t.vx *= 0.55;
+        t.vz *= 0.55;
+        // Come to rest flat on the back or the face, whichever is nearer
+        if (!bounces) t.pitch = Math.round((t.pitch - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
+      }
+    } else {
+      const slow = Math.exp(-5 * dt);
+      t.vx *= slow;
+      t.vz *= slow;
+      t.down += dt;
+      if (t.down > 2.2) t.up = Math.min(1, t.up + dt * 1.3);
+    }
+    const next = { x: t.x + t.vx * dt, z: t.z + t.vz * dt };
+    if (this.buildings.blocksPlacement(next, 0.3)) {
+      t.vx *= -0.3;
+      t.vz *= -0.3;
+    } else [t.x, t.z] = [next.x, next.z];
+    const rise = t.up * t.up * (3 - 2 * t.up);
+    const upright = Math.round(t.pitch / (Math.PI * 2)) * Math.PI * 2;
+    const pitch = t.pitch + (upright - t.pitch) * rise;
+    const middle = t.y + (ground + MIDDLE - t.y) * rise;
+    // The figure turns about its feet, so put them where the middle of the body ends up right
+    const back = MIDDLE * Math.sin(pitch);
+    [p.x, p.z] = [t.x, t.z];
+    this.crowd.place(p.id, t.x + Math.sin(t.yaw) * back, middle - MIDDLE * Math.cos(pitch), t.z + Math.cos(t.yaw) * back,
+      t.yaw, p.phase, flying ? 0.9 : 0.12, p.height, flying ? -2.3 : -0.9 * (1 - rise), pitch);
+  }
+
+  update(dt: number, time: number, x: number, z: number, carSpeed = 0): void {
     this.wind.value = time;
     const lod = this.quality === 'high' ? 105 : this.quality === 'medium' ? 72 : 42;
     if (Math.hypot(this.priorX - x, this.priorZ - z) > 12) {
@@ -435,11 +520,12 @@ export class WorldPropsManager {
       const count = this.quality === 'high' ? 24 : this.quality === 'medium' ? 15 : 7;
       this.pedestrians.forEach((ped, i) => {
         if (i >= count) {
-          ped.path = undefined;
+          ped.path = ped.tumble = undefined;
           this.crowd.hide(ped.id);
           return;
         }
         if (ped.path && Math.hypot(ped.x - x, ped.z - z) < 148) return;
+        ped.tumble = undefined;
         const path = nearby[this.nextWalk++ % nearby.length];
         if (!path) {
           ped.path = undefined;
@@ -455,7 +541,7 @@ export class WorldPropsManager {
     for (const p of this.pedestrians) {
       const path = p.path;
       if (!path) continue;
-      p.step += p.direction * p.speed * dt;
+      if (!p.tumble) p.step += p.direction * p.speed * dt;
       if (p.step < 0 || p.step > path.length) {
         p.direction *= -1;
         p.step = THREE.MathUtils.clamp(p.step, 0, path.length);
@@ -464,16 +550,20 @@ export class WorldPropsManager {
       const dx = path.b.x - path.a.x;
       const dz = path.b.z - path.a.z;
       const point = { x: path.a.x + dx * t, z: path.a.z + dz * t };
+      if (p.tumble) {
+        this.updateTumble(p, p.tumble, dt, point, path.y);
+        continue;
+      }
       if (this.roads.blocksPlacement(point, 0.34, false) || this.buildings.blocksPlacement(point, 0.34)) {
         p.path = undefined;
         this.crowd.hide(p.id);
         continue;
       }
-      // Step aside for a car that is about to touch them
+      // Step aside for a car creeping up on them; a fast one leaves no time
       const awayX = point.x - x;
       const awayZ = point.z - z;
       const gap = Math.hypot(awayX, awayZ);
-      const dodge = gap < 3.2 ? (3.2 - gap) / (gap || 1) : 0;
+      const dodge = gap < 3.2 && carSpeed < 3 ? (3.2 - gap) / (gap || 1) : 0;
       p.x = point.x + awayX * dodge;
       p.z = point.z + awayZ * dodge;
       p.phase += dt * p.speed * 4.4;

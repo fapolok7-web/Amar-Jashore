@@ -55,6 +55,8 @@ export interface Translations {
   controlType: string;
   buttons: string;
   wheel: string;
+  brakePedal: string;
+  gasPedal: string;
   sensitivity: string;
   cameraDistance: string;
   timeOfDay: string;
@@ -126,6 +128,7 @@ export interface Translations {
   close: string;
   placesTitle: string;
   pauseTip: string;
+  pauseTipTouch: string;
   searchPlaces: string;
   noPlaces: string;
   myLocation: string;
@@ -190,6 +193,8 @@ const EN: Translations = {
   controlType: 'Mobile Controls',
   buttons: 'Buttons',
   wheel: 'Steer Pad',
+  brakePedal: 'BRAKE',
+  gasPedal: 'GAS',
   sensitivity: 'Steering Sensitivity',
   cameraDistance: 'Camera Distance',
   timeOfDay: 'Time of Day',
@@ -257,13 +262,14 @@ const EN: Translations = {
   howToPlayBody:
     'Choose a mission or Free Ride, follow the green A* route line on the minimap and destination arrow, reach schools, colleges, hospitals, or markets within the time limit, earn coins, and unlock new vehicles in the Garage. Crashes cost health; a car at 0% burns out. Drive into any of the 20 repair shops (yellow spanner on the map) to have it mended.',
   controlsBody:
-    'PC: W/S or Up/Down = Accelerate / Brake & Reverse, A/D or Left/Right = Steer, Space = Handbrake (drift), R = Go to the nearest repair shop, H = Horn, C = Change Camera, M = Full Map, Esc = Pause. Hold and drag the mouse to look all the way around, scroll to zoom, double-click to look ahead again. Mobile: Use on-screen steering, gas, and brake pedals.',
+    'PC: W/S or Up/Down = Accelerate / Brake & Reverse, A/D or Left/Right = Steer, Space = Handbrake (drift; press again once stopped to back up), R = Go to the nearest repair shop, H = Horn, C = Change Camera, M = Full Map, Esc = Pause. Hold and drag the mouse to look all the way around, scroll to zoom, double-click to look ahead again. Mobile: Use on-screen steering, gas, and brake pedals; keep the brake pressed after stopping to back up. Drag the view to look around, pinch to zoom.',
   aboutBody:
     'Amar Jashore is built with Three.js, Vite, TypeScript, and Rapier physics using real road, building, waterway, park, and amenity geometry from OpenStreetMap.',
   osmAttribution: '© OpenStreetMap contributors',
   close: 'Close',
   placesTitle: 'Places & controls',
   pauseTip: 'Drag the mouse to look around, press C to change the camera.',
+  pauseTipTouch: 'Drag the view to look around. Once stopped, keep the brake pressed to back up.',
   searchPlaces: 'Search places',
   noPlaces: 'No place matches that name',
   myLocation: 'Show my car',
@@ -328,6 +334,8 @@ const BN: Translations = {
   controlType: 'মোবাইল কন্ট্রোল',
   buttons: 'বাটন',
   wheel: 'স্টিয়ার প্যাড',
+  brakePedal: 'ব্রেক',
+  gasPedal: 'গ্যাস',
   sensitivity: 'স্টিয়ারিং সেনসিটিভিটি',
   cameraDistance: 'ক্যামেরা দূরত্ব',
   timeOfDay: 'সময়',
@@ -395,13 +403,14 @@ const BN: Translations = {
   howToPlayBody:
     'মিশন বা ফ্রি রাইড বেছে নিন, মিনিম্যাপের সবুজ রুট লাইন এবং গন্তব্য তীর দেখে স্কুল, কলেজ, হাসপাতাল বা বাজারে সময়মতো পৌঁছান, কয়েন জিতুন এবং গ্যারেজ থেকে নতুন গাড়ি আনলক করুন। ধাক্কা খেলে হেলথ কমে, ০% হলে গাড়িতে আগুন ধরে যায়। ম্যাপে হলুদ রেঞ্চ চিহ্ন দেওয়া ২০টি রিপেয়ার শপের যেকোনোটিতে গাড়ি নিয়ে গেলেই ঠিক হয়ে যাবে।',
   controlsBody:
-    'পিসি: W/S বা Up/Down = গ্যাস / ব্রেক ও রিভার্স, A/D বা Left/Right = স্টিয়ারিং, Space = হ্যান্ডব্রেক (ড্রিফট), R = কাছের রিপেয়ার শপে যান, H = হর্ন, C = ক্যামেরা, M = ফুল ম্যাপ, Esc = পজ। মোবাইল: অন-স্ক্রিন স্টিয়ারিং, গ্যাস ও ব্রেক ব্যবহার করুন। মাউস চেপে টানলে ৩৬০° চারপাশ দেখা যায়, স্ক্রল করলে জুম হয়, ডাবল-ক্লিক করলে আবার সামনে।',
+    'পিসি: W/S বা Up/Down = গ্যাস / ব্রেক ও রিভার্স, A/D বা Left/Right = স্টিয়ারিং, Space = হ্যান্ডব্রেক (ড্রিফট; থামার পর আবার চাপলে পেছনে যায়), R = কাছের রিপেয়ার শপে যান, H = হর্ন, C = ক্যামেরা, M = ফুল ম্যাপ, Esc = পজ। মোবাইল: অন-স্ক্রিন স্টিয়ারিং, গ্যাস ও ব্রেক ব্যবহার করুন; থামার পর ব্রেক চেপে রাখলে গাড়ি পেছনে যায়। মাউস চেপে টানলে ৩৬০° চারপাশ দেখা যায়, স্ক্রল করলে জুম হয়, ডাবল-ক্লিক করলে আবার সামনে।',
   aboutBody:
     'আমার যশোর তৈরি হয়েছে Three.js, Vite, TypeScript এবং Rapier ফিজিক্স দিয়ে, যেখানে OpenStreetMap থেকে নেওয়া যশোরের আসল রাস্তা ও ভবন ব্যবহার করা হয়েছে।',
   osmAttribution: '© OpenStreetMap contributors',
   close: 'বন্ধ করুন',
   placesTitle: 'জায়গা ও কন্ট্রোল',
   pauseTip: 'চারপাশ দেখতে মাউস টানুন, ক্যামেরা বদলাতে C চাপুন।',
+  pauseTipTouch: 'চারপাশ দেখতে স্ক্রিনে আঙুল টানুন। থামার পর ব্রেক চেপে রাখলে গাড়ি পেছনে যায়।',
   searchPlaces: 'জায়গা খুঁজুন',
   noPlaces: 'এই নামে কোনো জায়গা নেই',
   myLocation: 'আমার গাড়ি দেখান',
