@@ -1,0 +1,484 @@
+import * as THREE from 'three';
+import type { OsmPark } from '../world/osmLoader';
+import type { GeoProjection, Point2D } from '../world/projection';
+import type { BuildingSpatialGrid } from '../world/buildings';
+import type { RoadSpatialGrid, TrafficRoad } from '../world/roads';
+import type { ObstacleIndex } from '../world/obstacles';
+import type { WaterIndex } from '../world/waterIndex';
+import { pointInPolygon } from '../world/geometry';
+import { restrictInstances, StreetInstances } from '../world/instances';
+import {
+  applyFoliageShader, bakeImpostors, createFoliageMaterials, createImpostorMaterial, createTreeModels, grassMaps,
+  impostorFrame, seeded, TREE_KINDS, TREE_SHAPE, type TreeKind,
+} from '../world/foliage';
+import type { GraphicsQuality } from '../store/save';
+import { Crowd } from './people';
+
+interface TreePoint extends Point2D { kind: TreeKind; size: number; yaw: number; tint: number }
+interface WalkPath { a: Point2D; b: Point2D; length: number; y: number }
+interface Pedestrian {
+  id: number;
+  x: number;
+  z: number;
+  path?: WalkPath;
+  step: number;
+  speed: number;
+  phase: number;
+  direction: number;
+  height: number;
+}
+interface GrassTuft { matrix: THREE.Matrix4; tint: THREE.Color }
+
+const MAX_TREES = 11_000;
+const TREE_CELL = 60;
+const GRASS_CELL = 8;
+
+export class WorldPropsManager {
+  readonly group = new THREE.Group();
+  private readonly treeCells = new Map<string, TreePoint[]>();
+  private readonly nearTrees = new Map<TreeKind, THREE.InstancedMesh[]>();
+  private readonly farTrees: THREE.InstancedMesh;
+  private readonly farCell: THREE.InstancedBufferAttribute;
+  private readonly wind = { value: 0 };
+  readonly foliage = createFoliageMaterials(this.wind);
+  readonly treeModels = createTreeModels();
+  private readonly grass: THREE.InstancedMesh;
+  private readonly grassCache = new Map<string, GrassTuft[]>();
+  private readonly grassRadius = { value: 34 };
+  private grassX = Infinity;
+  private grassZ = Infinity;
+  private readonly crowd = new Crowd(28);
+  private readonly gardens: THREE.Group;
+  private readonly pedestrians: Pedestrian[] = [];
+  private readonly paths = new Map<string, WalkPath[]>();
+  private quality: GraphicsQuality = 'medium';
+  private priorX = Infinity;
+  private priorZ = Infinity;
+  private pedCheck = 0;
+  private nextWalk = 0;
+  readonly treeCount: number;
+
+  constructor(
+    parks: OsmPark[], corridors: TrafficRoad[], projection: GeoProjection,
+    private readonly buildings: BuildingSpatialGrid, private readonly roads: RoadSpatialGrid,
+    reservedPlots: readonly Point2D[][] = [], obstacles?: ObstacleIndex, private readonly water?: WaterIndex,
+    ponds: readonly Point2D[][] = [], private readonly cultivated: (x: number, z: number) => boolean = () => false,
+    known: readonly (Point2D & { kind: TreeKind; size: number })[] = [],
+  ) {
+    this.group.name = 'Jashore vegetation and pedestrians';
+    const points: TreePoint[] = [];
+    const random = seeded(461);
+    const treeGrid = new Map<string, TreePoint[]>();
+    const roadside: TreeKind[] = ['rain', 'neem', 'mango', 'debdaru', 'coconut', 'rain', 'mango', 'neem', 'debdaru', 'palm'];
+    const village: TreeKind[] = ['mango', 'coconut', 'neem', 'banyan', 'rain', 'coconut', 'mango', 'palm'];
+    const waterside: TreeKind[] = ['coconut', 'coconut', 'palm', 'mango', 'coconut', 'neem'];
+    // Multiplied with the leaf texture: slight shifts between fresh, deep and dusty greens
+    const greens = [0xffffff, 0xe6f2cf, 0xd3e3c4, 0xf6efcf, 0xc9dcc0, 0xeaf6dc];
+    const reserved = new Map<string, Point2D[][]>();
+    for (const plot of reservedPlots) {
+      const minX = Math.floor(Math.min(...plot.map((p) => p.x)) / 32);
+      const minZ = Math.floor(Math.min(...plot.map((p) => p.z)) / 32);
+      const maxX = Math.floor(Math.max(...plot.map((p) => p.x)) / 32);
+      const maxZ = Math.floor(Math.max(...plot.map((p) => p.z)) / 32);
+      for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) {
+        const key = `${x},${z}`;
+        const cell = reserved.get(key) ?? [];
+        cell.push(plot);
+        reserved.set(key, cell);
+      }
+    }
+    const plantedArea = (point: Point2D) => (reserved.get(`${Math.floor(point.x / 32)},${Math.floor(point.z / 32)}`) ?? [])
+      .some((plot) => pointInPolygon(point, plot));
+    const plant = (point: Point2D, species: TreeKind[], own?: number) => {
+      if (points.length >= MAX_TREES) return;
+      const cx = Math.floor(point.x / 7);
+      const cz = Math.floor(point.z / 7);
+      if (plantedArea(point) || (own === undefined && this.cultivated(point.x, point.z)) || roads.blocksPlacement(point, 0.88) || water?.contains(point.x, point.z, 1.1) ||
+          buildings.blocksPlacement(point, 1.7)) return;
+      for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) {
+        if ((treeGrid.get(`${x},${z}`) ?? []).some((p) => Math.hypot(p.x - point.x, p.z - point.z) < 6.4)) return;
+      }
+      const key = `${cx},${cz}`;
+      const cell = treeGrid.get(key) ?? [];
+      const type = species[Math.floor(random() * species.length)];
+      const tree = { x: point.x, z: point.z, kind: type, size: own ?? 0.72 + random() * 0.46, yaw: random() * Math.PI * 2,
+        tint: greens[Math.floor(random() * greens.length)] };
+      cell.push(tree);
+      treeGrid.set(key, cell);
+      points.push(tree);
+      obstacles?.addPost(point.x, point.z, TREE_SHAPE[type].trunk * tree.size, 3);
+    };
+
+    for (const tree of known) plant(tree, [tree.kind], tree.size);
+
+    const garden = new StreetInstances();
+    const shrub = this.treeModels.mango.leaves.clone();
+    shrub.computeBoundingBox();
+    const crownBox = shrub.boundingBox!;
+    const crownSize = crownBox.getSize(new THREE.Vector3());
+    shrub.translate(0, -(crownBox.min.y + crownBox.max.y) / 2, 0).scale(2.1 / crownSize.x, 2.1 / crownSize.y, 2.1 / crownSize.z);
+    const bedGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+    const plank = new THREE.BoxGeometry(1, 1, 1);
+    const green = this.foliage.leaf;
+    const stone = new THREE.MeshStandardMaterial({ color: 0xb0a087, roughness: 0.90 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x976847, roughness: 0.82 });
+    for (const park of parks) {
+      const polygon = park.coords.map(([lat, lon]) => projection.project(lat, lon));
+      if (polygon.length < 3) continue;
+      const minX = Math.min(...polygon.map((p) => p.x));
+      const minZ = Math.min(...polygon.map((p) => p.z));
+      const maxX = Math.max(...polygon.map((p) => p.x));
+      const maxZ = Math.max(...polygon.map((p) => p.z));
+      const samples = Math.min(150, Math.ceil((maxX - minX) * (maxZ - minZ) / 34));
+      for (let i = 0; i < samples; i++) {
+        const p = { x: minX + random() * (maxX - minX), z: minZ + random() * (maxZ - minZ) };
+        if (!pointInPolygon(p, polygon) || plantedArea(p) || roads.blocksPlacement(p, 1.1) || buildings.blocksPlacement(p, 1.3)) continue;
+        if (i % 13 === 0) {
+          garden.add('landscaped bed', bedGeo, stone, p.x, 0.15, p.z, 2.2, 0.26, 2.2);
+          for (let j = 0; j < 5; j++) {
+            const a = j * Math.PI * 2 / 5;
+            garden.add('park plants', shrub, green, p.x + Math.cos(a) * 0.46, 0.42, p.z + Math.sin(a) * 0.46,
+              0.40, 0.30, 0.40, a, [0xffffff, 0xdcebc8, 0xffa59a][j % 3]);
+          }
+          continue;
+        }
+        if (i % 20 === 0) {
+          garden.add('park bench', plank, wood, p.x, 0.62, p.z, 1.58, 0.10, 0.40);
+          garden.add('bench legs', plank, stone, p.x - 0.59, 0.32, p.z, 0.13, 0.6, 0.35);
+          garden.add('bench legs', plank, stone, p.x + 0.59, 0.32, p.z, 0.13, 0.6, 0.35);
+        } else plant(p, village);
+      }
+    }
+
+    // Coconut and palm lined pond banks
+    for (const pond of ponds) {
+      for (let i = 0, j = pond.length - 1; i < pond.length; j = i++) {
+        const a = pond[j];
+        const b = pond[i];
+        const length = Math.hypot(b.x - a.x, b.z - a.z);
+        for (let d = random() * 8; d < length; d += 7 + random() * 8) {
+          const side = random() < 0.5 ? -1 : 1;
+          const out = (2.6 + random() * 1.6) * side;
+          plant({ x: a.x + (b.x - a.x) * d / length - (b.z - a.z) / length * out,
+            z: a.z + (b.z - a.z) * d / length + (b.x - a.x) / length * out }, waterside);
+        }
+      }
+    }
+
+    // Wide roads and the town centre are planted first so the tree budget is spent where people drive
+    const centreDistance = (road: TrafficRoad) => Math.hypot(road.points[0].x, road.points[0].z);
+    const ordered = [...corridors].sort((a, b) =>
+      (centreDistance(a) - (a.tier === 'local' ? 0 : 2600)) - (centreDistance(b) - (b.tier === 'local' ? 0 : 2600)));
+    for (const road of ordered) {
+      if (road.width < 4.4) continue;
+      let carry = 7 + (road.id % 12);
+      const spacing = road.tier === 'local' ? 28 : 16;
+      for (let i = 1; i < road.points.length; i++) {
+        const a = road.points[i - 1];
+        const b = road.points[i];
+        const length = Math.hypot(b.x - a.x, b.z - a.z);
+        if (length < 0.25) continue;
+        const nx = (a.z - b.z) / length;
+        const nz = (b.x - a.x) / length;
+        for (const side of [-1, 1]) {
+          for (let d = carry; d < length; d += spacing) {
+            const margin = (road.width / 2 + (road.tier === 'local' ? 1.5 : 2.75) + random() * 1.1) * side;
+            plant({ x: a.x + (b.x - a.x) * d / length + nx * margin,
+              z: a.z + (b.z - a.z) * d / length + nz * margin }, road.tier === 'local' ? village : roadside);
+          }
+          if (length < 11 || road.tier === 'local') continue;
+          const offset = (road.width / 2 + 0.72) * side;
+          const start = { x: a.x + nx * offset, z: a.z + nz * offset };
+          const end = { x: b.x + nx * offset, z: b.z + nz * offset };
+          const path = { a: start, b: end, length, y: road.elevation + 0.13 };
+          const steps = Math.ceil(length / 22);
+          for (let j = 0; j < steps; j++) {
+            const t = (j + 0.5) / steps;
+            const xx = start.x + (end.x - start.x) * t;
+            const zz = start.z + (end.z - start.z) * t;
+            const key = this.cellKey(xx, zz);
+            const list = this.paths.get(key) ?? [];
+            if (!list.includes(path)) list.push(path);
+            this.paths.set(key, list);
+          }
+        }
+        carry = ((carry - length) % spacing + spacing) % spacing;
+      }
+    }
+
+    for (const tree of points) {
+      const key = `${Math.floor(tree.x / TREE_CELL)},${Math.floor(tree.z / TREE_CELL)}`;
+      const cell = this.treeCells.get(key);
+      if (cell) cell.push(tree);
+      else this.treeCells.set(key, [tree]);
+    }
+    this.treeCount = points.length;
+    for (const kind of TREE_KINDS) {
+      const model = this.treeModels[kind];
+      const meshes = [
+        new THREE.InstancedMesh(model.wood, this.foliage.wood, 90),
+        new THREE.InstancedMesh(model.leaves, this.foliage[model.foliage], 90),
+      ];
+      for (const mesh of meshes) {
+        mesh.name = `Tree ${kind}`;
+        mesh.count = 0;
+        mesh.frustumCulled = false; // refilled around the camera
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+      }
+      this.nearTrees.set(kind, meshes);
+    }
+    const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+    this.farCell = new THREE.InstancedBufferAttribute(new Float32Array(MAX_TREES), 1);
+    card.setAttribute('cell', this.farCell);
+    this.farTrees = new THREE.InstancedMesh(card, createImpostorMaterial(), MAX_TREES);
+    this.farTrees.name = 'Distant trees';
+    this.farTrees.count = 0;
+    this.farTrees.frustumCulled = false;
+    this.farTrees.visible = false; // until bake()
+
+    const blade = grassMaps();
+    const tuft = new THREE.PlaneGeometry(1, 1).translate(0, 0.46, 0);
+    const crossed = tuft.clone().rotateY(Math.PI / 2);
+    const tuftGeometry = new THREE.BufferGeometry();
+    for (const name of ['position', 'uv'] as const) {
+      const size = name === 'uv' ? 2 : 3;
+      tuftGeometry.setAttribute(name, new THREE.Float32BufferAttribute(
+        [...tuft.getAttribute(name).array, ...crossed.getAttribute(name).array], size));
+    }
+    // Upward normals light blades like the ground they grow from
+    tuftGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array(8).fill([0, 1, 0]).flat(), 3));
+    tuftGeometry.setIndex([...tuft.index!.array, ...[...tuft.index!.array].map((i) => i + 4)]);
+    const grassMaterial = new THREE.MeshLambertMaterial({ ...blade, alphaTest: 0.4, side: THREE.DoubleSide });
+    applyFoliageShader(grassMaterial, this.wind, 0.05, false);
+    const sway = grassMaterial.onBeforeCompile;
+    grassMaterial.onBeforeCompile = (shader, renderer) => {
+      sway.call(grassMaterial, shader, renderer);
+      shader.uniforms.grassRadius = this.grassRadius;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float grassRadius;')
+        .replace('vec2 root = instanceMatrix[3].xz;', `vec2 root = instanceMatrix[3].xz;
+          transformed *= 1.0 - smoothstep(grassRadius * 0.6, grassRadius * 0.96, distance(root, cameraPosition.xz));`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+        'vec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
+    };
+    grassMaterial.customProgramCacheKey = () => 'grass-tufts';
+    this.grass = new THREE.InstancedMesh(tuftGeometry, grassMaterial, 5200);
+    this.grass.name = 'Grass';
+    this.grass.count = 0;
+    this.grass.frustumCulled = false;
+    this.grass.receiveShadow = true;
+
+    this.gardens = garden.build('Park beds and benches');
+    this.group.add(this.farTrees, this.grass, this.gardens, this.crowd.mesh);
+    const shirts = [0xb1543f, 0x6f9aa0, 0xd7cca7, 0x5b62a0, 0x8a3f5a, 0x5c7d45, 0xe8e4da, 0x2f6f73];
+    const lowers = [0x2c3440, 0x3d4a5c, 0x5a4a3a, 0x24262b];
+    const wraps = [0x3f7f5f, 0xa5324a, 0x37589a, 0xc9772f, 0x7b4a92];
+    const skins = [0x8a5a3c, 0xa06a45, 0x75482f, 0xb27b54];
+    for (let i = 0; i < 24; i++) {
+      const wrap = i % 3 === 1;
+      const id = this.crowd.add({
+        shirt: wrap && i % 2 ? wraps[i % wraps.length] : shirts[i % shirts.length],
+        pants: wrap ? wraps[i % wraps.length] : lowers[i % lowers.length],
+        skin: skins[i % skins.length], wrap,
+      });
+      this.pedestrians.push({
+        id, x: 0, z: 0, step: 0, speed: 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: 0.92 + (i * 7 % 10) * 0.014,
+      });
+    }
+  }
+
+  /** Photographs the detailed trees for distant cards. Needs a live renderer, so it is separate from construction. */
+  bake(renderer: THREE.WebGLRenderer): void {
+    const material = this.farTrees.material as THREE.MeshLambertMaterial;
+    material.map = bakeImpostors(renderer, this.treeModels, this.foliage);
+    material.needsUpdate = true;
+    this.farTrees.visible = true;
+  }
+
+  private refillTrees(x: number, z: number, near: number, far: number): void {
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const tint = new THREE.Color();
+    const counts = Object.fromEntries(TREE_KINDS.map((kind) => [kind, 0])) as Record<TreeKind, number>;
+    const reach = Math.ceil(far / TREE_CELL);
+    const cx = Math.floor(x / TREE_CELL);
+    const cz = Math.floor(z / TREE_CELL);
+    let distant = 0;
+    // Nearest rings first, so if a species runs out of detailed slots only its farthest trees become cards
+    for (let ring = 0; ring <= reach; ring++) {
+      for (let dx = -ring; dx <= ring; dx++) for (let dz = -ring; dz <= ring; dz += Math.abs(dx) === ring ? 1 : Math.max(1, ring * 2)) {
+        for (const tree of this.treeCells.get(`${cx + dx},${cz + dz}`) ?? []) {
+          const range = Math.hypot(tree.x - x, tree.z - z);
+          if (range > far) continue;
+          tint.setHex(tree.tint);
+          const meshes = this.nearTrees.get(tree.kind)!;
+          const slot = counts[tree.kind];
+          position.set(tree.x, 0, tree.z);
+          if ((range < near || !this.farTrees.visible) && slot < meshes[0].instanceMatrix.count) {
+            quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, tree.yaw);
+            matrix.compose(position, quaternion, scale.setScalar(tree.size));
+            for (const mesh of meshes) mesh.setMatrixAt(slot, matrix);
+            meshes[1].setColorAt(slot, tint);
+            counts[tree.kind]++;
+          } else if (distant < MAX_TREES) {
+            matrix.makeScale(1, 1, 1).scale(scale.setScalar(impostorFrame(tree.kind) * tree.size)).setPosition(position);
+            this.farTrees.setMatrixAt(distant, matrix);
+            this.farTrees.setColorAt(distant, tint);
+            this.farCell.setX(distant++, TREE_KINDS.indexOf(tree.kind));
+          }
+        }
+      }
+    }
+    for (const kind of TREE_KINDS) {
+      for (const mesh of this.nearTrees.get(kind)!) {
+        mesh.count = counts[kind];
+        mesh.visible = counts[kind] > 0;
+        mesh.castShadow = this.quality !== 'low';
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    }
+    this.farTrees.count = distant;
+    this.farTrees.instanceMatrix.needsUpdate = true;
+    this.farCell.needsUpdate = true;
+    if (this.farTrees.instanceColor) this.farTrees.instanceColor.needsUpdate = true;
+  }
+
+  private grassAt(cx: number, cz: number): GrassTuft[] {
+    const key = `${cx},${cz}`;
+    const cached = this.grassCache.get(key);
+    if (cached) return cached;
+    const random = seeded((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0);
+    random();
+    const tufts: GrassTuft[] = [];
+    const quaternion = new THREE.Quaternion();
+    for (let i = 0; i < 46; i++) {
+      const point = { x: (cx + random()) * GRASS_CELL, z: (cz + random()) * GRASS_CELL };
+      // Patchy growth: bare earth shows between clumps
+      const patch = Math.sin(point.x * 0.31 + Math.cos(point.z * 0.23) * 2) + Math.cos(point.z * 0.37 + point.x * 0.11);
+      const size = 0.2 + random() * 0.26 + Math.max(0, patch) * 0.12;
+      const yaw = random() * Math.PI;
+      if (patch < -0.7 || this.cultivated(point.x, point.z) || this.roads.blocksPlacement(point, 0.22) || this.water?.contains(point.x, point.z, 0.2) ||
+          this.buildings.blocksPlacement(point, 0.3)) continue;
+      quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, yaw);
+      tufts.push({
+        matrix: new THREE.Matrix4().compose(new THREE.Vector3(point.x, 0, point.z), quaternion, new THREE.Vector3(size * 1.5, size, size * 1.5)),
+        tint: new THREE.Color().setHSL(0.17 + random() * 0.06, 0.32, 0.68 + random() * 0.18),
+      });
+    }
+    if (this.grassCache.size > 900) this.grassCache.clear();
+    this.grassCache.set(key, tufts);
+    return tufts;
+  }
+
+  private refillGrass(x: number, z: number): void {
+    const radius = this.quality === 'high' ? 44 : 32;
+    this.grassRadius.value = radius;
+    let count = 0;
+    if (this.quality !== 'low') {
+      const reach = Math.ceil(radius / GRASS_CELL);
+      const cx = Math.floor(x / GRASS_CELL);
+      const cz = Math.floor(z / GRASS_CELL);
+      const capacity = this.grass.instanceMatrix.count;
+      for (let dx = -reach; dx <= reach; dx++) for (let dz = -reach; dz <= reach; dz++) {
+        if (Math.hypot(dx, dz) > reach) continue;
+        for (const tuft of this.grassAt(cx + dx, cz + dz)) {
+          if (count >= capacity) break;
+          this.grass.setMatrixAt(count, tuft.matrix);
+          this.grass.setColorAt(count++, tuft.tint);
+        }
+      }
+    }
+    this.grass.count = count;
+    this.grass.visible = count > 0;
+    this.grass.instanceMatrix.needsUpdate = true;
+    if (this.grass.instanceColor) this.grass.instanceColor.needsUpdate = true;
+  }
+
+  private cellKey(x: number, z: number): string {
+    return `${Math.floor(x / 84)},${Math.floor(z / 84)}`;
+  }
+
+  rebuildForQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    this.priorX = Infinity;
+    this.grassX = Infinity;
+    this.pedCheck = 0;
+  }
+
+  update(dt: number, time: number, x: number, z: number): void {
+    this.wind.value = time;
+    const lod = this.quality === 'high' ? 105 : this.quality === 'medium' ? 72 : 42;
+    if (Math.hypot(this.priorX - x, this.priorZ - z) > 12) {
+      this.priorX = x;
+      this.priorZ = z;
+      this.refillTrees(x, z, lod, this.quality === 'low' ? 420 : 900);
+      restrictInstances(this.gardens, x, z, lod * 2.2);
+    }
+    if (Math.hypot(this.grassX - x, this.grassZ - z) > 5) {
+      this.grassX = x;
+      this.grassZ = z;
+      this.refillGrass(x, z);
+    }
+
+    this.pedCheck -= dt;
+    if (this.pedCheck <= 0) {
+      this.pedCheck = 1.4;
+      const choices = new Set<WalkPath>();
+      for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+        for (const path of this.paths.get(this.cellKey(x + ox * 84, z + oz * 84)) ?? []) choices.add(path);
+      }
+      const nearby = [...choices];
+      const count = this.quality === 'high' ? 24 : this.quality === 'medium' ? 15 : 7;
+      this.pedestrians.forEach((ped, i) => {
+        if (i >= count) {
+          ped.path = undefined;
+          this.crowd.hide(ped.id);
+          return;
+        }
+        if (ped.path && Math.hypot(ped.x - x, ped.z - z) < 148) return;
+        const path = nearby[this.nextWalk++ % nearby.length];
+        if (!path) {
+          ped.path = undefined;
+          this.crowd.hide(ped.id);
+          return;
+        }
+        ped.path = path;
+        ped.direction = i % 2 ? 1 : -1;
+        ped.step = ((i * 0.387 + this.nextWalk * 0.151) % 0.85) * path.length;
+      });
+    }
+
+    for (const p of this.pedestrians) {
+      const path = p.path;
+      if (!path) continue;
+      p.step += p.direction * p.speed * dt;
+      if (p.step < 0 || p.step > path.length) {
+        p.direction *= -1;
+        p.step = THREE.MathUtils.clamp(p.step, 0, path.length);
+      }
+      const t = p.step / path.length;
+      const dx = path.b.x - path.a.x;
+      const dz = path.b.z - path.a.z;
+      const point = { x: path.a.x + dx * t, z: path.a.z + dz * t };
+      if (this.roads.blocksPlacement(point, 0.34, false) || this.buildings.blocksPlacement(point, 0.34)) {
+        p.path = undefined;
+        this.crowd.hide(p.id);
+        continue;
+      }
+      // Step aside for a car that is about to touch them
+      const awayX = point.x - x;
+      const awayZ = point.z - z;
+      const gap = Math.hypot(awayX, awayZ);
+      const dodge = gap < 3.2 ? (3.2 - gap) / (gap || 1) : 0;
+      p.x = point.x + awayX * dodge;
+      p.z = point.z + awayZ * dodge;
+      p.phase += dt * p.speed * 4.4;
+      this.crowd.place(p.id, p.x, path.y, p.z, Math.atan2(-dx * p.direction, -dz * p.direction), p.phase, 0.5, p.height);
+    }
+    this.crowd.commit(x, z);
+  }
+}

@@ -1,0 +1,12 @@
+node_modules
+dist
+.claude
+*.log
+.env
+.env.*
+
+# Original car models, not needed to run or build the game: it uses the small copies in public/assets/models/baked
+public/assets/models/*.glb
+public/assets/models/byd_atto_2
+public/assets/models/torino_byd
+PRD.md

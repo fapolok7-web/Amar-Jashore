@@ -1,0 +1,62 @@
+{
+  "models": {
+    "byd_yangwang_u9": {
+      "url": "/assets/models/byd_yangwang_u9.glb",
+      "rotationYDeg": 180,
+      "scaleMultiplier": 1.0,
+      "yOffset": 0.03,
+      "paintMaterials": [
+        "MAT_BYD_YangWang_U9_Carpaint"
+      ],
+      "glassMaterials": [
+        "MAT_Glass"
+      ],
+      "wheelMaterials": [
+        "MAT_Tire_Hub"
+      ],
+      "baked": "/assets/models/baked/byd_yangwang_u9.bin"
+    },
+    "ford_f150_raptor_r": {
+      "url": "/assets/models/ford_f150_raptor_r.glb",
+      "rotationYDeg": 180,
+      "scaleMultiplier": 1.0,
+      "yOffset": 0.03,
+      "paintMaterials": [
+        "RaptorPaaint"
+      ],
+      "paintMapBase": "#700001",
+      "glassMaterials": [
+        "Window",
+        "Light_glass"
+      ],
+      "wheelMaterials": [
+        "Rim_T"
+      ],
+      "baked": "/assets/models/baked/ford_f150_raptor_r.bin"
+    },
+    "byd_atto_2": {
+      "url": "/assets/models/byd_atto_2/Final_Model_Atto2.fbx",
+      "rotationYDeg": 180,
+      "scaleMultiplier": 1.0,
+      "yOffset": 0.03,
+      "wheelsByShape": true,
+      "baked": "/assets/models/baked/byd_atto_2.bin"
+    },
+    "torino_byd": {
+      "url": "/assets/models/torino_byd/teste_torino_BYD_skf.obj",
+      "mtlUrl": "/assets/models/torino_byd/teste_torino_BYD_skf.mtl",
+      "rotationYDeg": 0,
+      "scaleMultiplier": 1.0,
+      "yOffset": 0.03,
+      "glassMaterials": [
+        "vidro",
+        "vidro.001"
+      ],
+      "wheelMaterials": [
+        "wheel"
+      ],
+      "wheelsByShape": true,
+      "baked": "/assets/models/baked/torino_byd.bin"
+    }
+  }
+}

@@ -1,0 +1,137 @@
+[
+  {
+    "id": "custom/palbari-mor",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Palbari Mor (পালবাড়ী মোড়)",
+    "lat": 23.1797982,
+    "lon": 89.1944986,
+    "tags": { "name": "Palbari Mor", "name:bn": "পালবাড়ী মোড়", "place": "neighbourhood" }
+  },
+  {
+    "id": "custom/arabpur",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Arabpur Mor (আরবপুর)",
+    "lat": 23.1714159,
+    "lon": 89.1925244,
+    "tags": { "name": "Arabpur Mor", "name:bn": "আরবপুর", "place": "neighbourhood" }
+  },
+  {
+    "id": "custom/dharmatala",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Dharmatala Mor (ধর্মতলা)",
+    "lat": 23.1645594,
+    "lon": 89.1935664,
+    "tags": { "name": "Dharmatala Mor", "name:bn": "ধর্মতলা", "place": "neighbourhood" }
+  },
+  {
+    "id": "custom/chachra-mor",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Chachra Mor (চাঁচড়া মোড়)",
+    "lat": 23.1461096,
+    "lon": 89.1979681,
+    "tags": { "name": "Chachra Mor", "name:bn": "চাঁচড়া মোড়", "place": "neighbourhood" }
+  },
+  {
+    "id": "custom/railroad",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Rail Road (রেল রোড)",
+    "lat": 23.160652,
+    "lon": 89.211724,
+    "tags": { "name": "Rail Road", "name:bn": "রেল রোড" }
+  },
+  {
+    "id": "custom/jashore-rail-station",
+    "osmType": "custom",
+    "amenity": "train_station",
+    "name": "Jashore Rail Station (যশোর রেল স্টেশন)",
+    "lat": 23.154412,
+    "lon": 89.209158,
+    "tags": { "name": "Jashore Rail Station", "name:bn": "যশোর রেল স্টেশন", "railway": "station" }
+  },
+  {
+    "id": "custom/doratana-mor",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "Doratana Mor (দড়াটানা মোড়)",
+    "lat": 23.167389,
+    "lon": 89.209635,
+    "tags": { "name": "Doratana Mor", "name:bn": "দড়াটানা মোড়", "place": "square" }
+  },
+  {
+    "id": "custom/monihar-cinema-hall",
+    "osmType": "custom",
+    "amenity": "cinema",
+    "name": "Monihar Cinema Hall (মনিহার সিনেমা হল)",
+    "lat": 23.1612391,
+    "lon": 89.2231358,
+    "tags": { "name": "Monihar Cinema Hall", "name:bn": "মনিহার সিনেমা হল", "amenity": "cinema" }
+  },
+  {
+    "id": "custom/new-market",
+    "osmType": "custom",
+    "amenity": "marketplace",
+    "name": "New Market (নিউ মার্কেট)",
+    "lat": 23.1793547,
+    "lon": 89.2137394,
+    "tags": { "name": "New Market", "name:bn": "নিউ মার্কেট", "shop": "mall" }
+  },
+  {
+    "id": "custom/jashore-judge-court",
+    "osmType": "custom",
+    "amenity": "courthouse",
+    "name": "Jashore Judge Court (যশোর জজ কোর্ট)",
+    "lat": 23.1648852,
+    "lon": 89.2076291,
+    "tags": { "name": "Jashore Judge Court", "name:bn": "যশোর জজ কোর্ট", "amenity": "courthouse" }
+  },
+  {
+    "id": "custom/jashore-cantonment",
+    "osmType": "custom",
+    "amenity": "college",
+    "name": "Jashore Cantonment (যশোর সেনানিবাস)",
+    "lat": 23.1880282,
+    "lon": 89.1739826,
+    "tags": { "name": "Jashore Cantonment", "name:bn": "যশোর সেনানিবাস", "landuse": "military" }
+  },
+  {
+    "id": "custom/jashore-collectorate-bhaban",
+    "osmType": "custom",
+    "amenity": "courthouse",
+    "name": "Jashore Collectorate Bhaban (যশোর কালেক্টরেট ভবন)",
+    "lat": 23.166591,
+    "lon": 89.209007,
+    "tags": { "name": "Jashore Collectorate Bhaban", "name:bn": "যশোর কালেক্টরেট ভবন" }
+  },
+  {
+    "id": "custom/cantonment-firing-range",
+    "osmType": "custom",
+    "amenity": "college",
+    "name": "Cantonment Firing Range (সেনানিবাস ফায়ারিং রেঞ্জ)",
+    "lat": 23.175598,
+    "lon": 89.177693,
+    "tags": { "name": "Cantonment Firing Range", "name:bn": "সেনানিবাস ফায়ারিং রেঞ্জ" }
+  },
+  {
+    "id": "custom/baf-base-matiur-rahman",
+    "osmType": "custom",
+    "amenity": "airport",
+    "name": "BAF Base Matiur Rahman (বিএএফ ঘাঁটি মতিউর রহমান)",
+    "lat": 23.176727,
+    "lon": 89.166657,
+    "tags": { "name": "BAF Base Matiur Rahman", "name:bn": "বিএএফ ঘাঁটি মতিউর রহমান" }
+  },
+  {
+    "id": "custom/baf-museum",
+    "osmType": "custom",
+    "amenity": "airport",
+    "name": "BAF Museum (বিমানবাহিনী জাদুঘর)",
+    "lat": 23.175869,
+    "lon": 89.164411,
+    "tags": { "name": "BAF Museum", "name:bn": "বিমানবাহিনী জাদুঘর" }
+  }
+]

@@ -1,0 +1,9 @@
+node_modules
+dist
+.claude
+PRD.md
+
+# Original car models. The website uses the small copies in public/assets/models/baked
+public/assets/models/*.glb
+public/assets/models/byd_atto_2
+public/assets/models/torino_byd

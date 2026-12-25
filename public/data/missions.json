@@ -1,0 +1,110 @@
+[
+  {
+    "id": "school_zilla",
+    "type": "school",
+    "titleEn": "School Drop: Jashore Zilla School",
+    "titleBn": "স্কুল ড্রপ: যশোর জিলা স্কুল",
+    "descEn": "Pick up the student and reach Jashore Zilla School before the bell rings.",
+    "descBn": "শিক্ষার্থীকে নিয়ে ঘণ্টা বাজার আগেই যশোর জিলা স্কুলে পৌঁছে দিন।",
+    "timeLimitSec": 145,
+    "rewardCoins": 120,
+    "unlockAfter": null,
+    "startQuery": { "amenity": "marketplace", "nameContains": ["chuadanga", "bajar", "bazar"] },
+    "targetQueries": [
+      { "amenity": "school", "nameContains": ["zilla school"] }
+    ]
+  },
+  {
+    "id": "college_mm",
+    "type": "college",
+    "titleEn": "College Run: MM College",
+    "titleBn": "কলেজ রান: এম এম কলেজ",
+    "descEn": "Beat the traffic and get to Michael Madhusudan College before exam start!",
+    "descBn": "পরীক্ষা শুরু হওয়ার আগেই মাইকেল মধুসূদন কলেজে পৌঁছান!",
+    "timeLimitSec": 150,
+    "rewardCoins": 150,
+    "unlockAfter": null,
+    "startQuery": { "amenity": "hospital", "nameContains": ["general hospital", "250 bed"] },
+    "targetQueries": [
+      { "amenity": "college", "nameContains": ["michael madhusudan", "m m"] }
+    ]
+  },
+  {
+    "id": "ambulance_general",
+    "type": "ambulance",
+    "titleEn": "Ambulance: Emergency Hospital Run",
+    "titleBn": "অ্যাম্বুলেন্স: জেনারেল হাসপাতাল",
+    "descEn": "Rush the patient to Jashore General Hospital. Avoid hard crashes!",
+    "descBn": "রোগীকে দ্রুত যশোর জেনারেল হাসপাতালে নিন। জোরে ধাক্কা এড়িয়ে চলুন!",
+    "timeLimitSec": 220,
+    "maxDamage": 100,
+    "rewardCoins": 180,
+    "unlockAfter": null,
+    "startQuery": { "amenity": "college", "nameContains": ["city college", "polytechnique", "women"] },
+    "targetQueries": [
+      { "amenity": "hospital", "nameContains": ["general hospital", "250 bed"] }
+    ]
+  },
+  {
+    "id": "delivery_bazar",
+    "type": "delivery",
+    "titleEn": "Bazar Delivery: 3 Drops",
+    "titleBn": "বাজার ডেলিভারি: ৩টি গন্তব্য",
+    "descEn": "Collect parcels from Bazar and deliver to 3 city landmarks safely.",
+    "descBn": "বাজার থেকে পার্সেল নিয়ে শহরের ৩টি স্থানে নিরাপদে পৌঁছে দিন।",
+    "timeLimitSec": 540,
+    "maxDamage": 100,
+    "rewardCoins": 220,
+    "unlockAfter": null,
+    "startQuery": { "amenity": "marketplace", "nameContains": ["rail station", "chuadanga", "bazar"] },
+    "targetQueries": [
+      { "amenity": "school", "nameContains": ["girls", "collectorate", "zilla"] },
+      { "amenity": "college", "nameContains": ["women", "michael madhusudan", "commerce"] },
+      { "amenity": "hospital", "nameContains": ["ad-din", "general hospital", "fatema"] }
+    ]
+  },
+  {
+    "id": "free_ride",
+    "type": "freeride",
+    "titleEn": "Free Ride: Explore Jashore",
+    "titleBn": "ফ্রি রাইড: যশোর ভ্রমণ",
+    "descEn": "Cruise around Jashore at your own pace and discover landmarks (+25 coins each).",
+    "descBn": "সময় সীমা ছাড়াই যশোর শহর ঘুরে দেখুন এবং নতুন স্থান আবিষ্কার করুন (+২৫ কয়েন)।",
+    "timeLimitSec": 0,
+    "rewardCoins": 25,
+    "unlockAfter": null,
+    "startQuery": { "amenity": "school", "nameContains": ["zilla school"] },
+    "targetQueries": []
+  },
+  {
+    "id": "school_girls_express",
+    "type": "school",
+    "titleEn": "Express Drop: Girls' High School",
+    "titleBn": "এক্সপ্রেস ড্রপ: গার্লস হাই স্কুল",
+    "descEn": "High-speed morning drop across central Jashore to Govt. Girls' High School.",
+    "descBn": "সকালের দ্রুত ড্রপ — সরকারি বালিকা উচ্চ বিদ্যালয়ে সময়মতো পৌঁছান।",
+    "timeLimitSec": 170,
+    "rewardCoins": 200,
+    "unlockAfter": "school_zilla",
+    "startQuery": { "amenity": "fuel", "nameContains": ["prantik", "chainika", "prime"] },
+    "targetQueries": [
+      { "amenity": "school", "nameContains": ["girls"] }
+    ]
+  },
+  {
+    "id": "ambulance_addin",
+    "type": "ambulance",
+    "titleEn": "Critical Transfer: Ad-din Hospital",
+    "titleBn": "জরুরি স্থানান্তর: আদ-দ্বীন হাসপাতাল",
+    "descEn": "Transfer patient across town to Ad-din Sakina Medical College Hospital with minimal shocks.",
+    "descBn": "খুব সাবধানে রোগীকে আদ-দ্বীন সখিনা মেডিকেল কলেজ হাসপাতালে পৌঁছে দিন।",
+    "timeLimitSec": 200,
+    "maxDamage": 80,
+    "rewardCoins": 260,
+    "unlockAfter": "ambulance_general",
+    "startQuery": { "amenity": "hospital", "nameContains": ["police line", "fatema"] },
+    "targetQueries": [
+      { "amenity": "hospital", "nameContains": ["ad-din"] }
+    ]
+  }
+]
