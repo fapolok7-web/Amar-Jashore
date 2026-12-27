@@ -4,7 +4,7 @@ import type { GeoProjection, Point2D } from '../world/projection';
 import type { OsmInfrastructure, OsmRoad } from '../world/osmLoader';
 import { restrictInstances, StreetInstances } from '../world/instances';
 import type { ObstacleIndex } from '../world/obstacles';
-import { Crowd } from './people';
+import { Crowd, townsperson } from './people';
 
 interface StationPassenger {
   id: number;
@@ -313,7 +313,6 @@ export class LivingWorldManager {
       this.group.add(car);
     }
 
-    const shirtPalette = [0xef4444, 0x3b82f6, 0xf59e0b, 0x10b981, 0xec4899, 0x8b5cf6, 0xe2e8f0, 0x06b6d4];
     const dirX = Math.sin(stYaw);
     const dirZ = Math.cos(stYaw);
     for (let i = 0; i < 32; i++) {
@@ -321,10 +320,7 @@ export class LivingWorldManager {
       const across = ((i % 3) - 1) * 1.4;
       const bx = px + dirX * along + Math.cos(stYaw) * across;
       const bz = pz + dirZ * along - Math.sin(stYaw) * across;
-      const id = this.crowd.add({
-        shirt: shirtPalette[i % shirtPalette.length], pants: i % 4 === 1 ? shirtPalette[(i + 3) % shirtPalette.length] : 0x263140,
-        skin: SKIN_TONES[i % SKIN_TONES.length], wrap: i % 4 === 1,
-      });
+      const id = this.crowd.add(townsperson(i + 3));
       this.stationPassengers.push({
         id,
         baseX: bx,
@@ -431,7 +427,7 @@ export class LivingWorldManager {
       const col = a % 5;
       const ax = -5315 + col * 3.0;
       const az = -530 + row * 3.2;
-      const id = this.crowd.add({ shirt: 0x3b5978, pants: 0x1e3a5f, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true });
+      const id = this.crowd.add({ shirt: 0x3b5978, pants: 0x1e3a5f, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true, uniform: true });
       this.soldiers.push({
         id,
         originX: ax,
@@ -569,7 +565,7 @@ export class LivingWorldManager {
       for (const sSide of [-1, 1]) {
         const sx = bestX + sideX * 0.85 * sSide;
         const sz = bestZ + sideZ * 0.85 * sSide;
-        const id = this.crowd.add({ shirt: 0x4b5d34, pants: 0x364526, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true });
+        const id = this.crowd.add({ shirt: 0x4b5d34, pants: 0x364526, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true, uniform: true });
         this.soldiers.push({
           id,
           originX: sx,
@@ -595,7 +591,7 @@ export class LivingWorldManager {
         for (let c = 0; c < 4; c++) {
           const sx = sq.x + (c - 1.5) * 1.8;
           const sz = sq.z + (r - 1) * 1.8;
-          const id = this.crowd.add({ shirt: 0x4b5d34, pants: 0x364526, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true });
+          const id = this.crowd.add({ shirt: 0x4b5d34, pants: 0x364526, skin: SKIN_TONES[this.soldiers.length % SKIN_TONES.length], helmet: true, uniform: true });
           this.soldiers.push({
             id,
             originX: sx,

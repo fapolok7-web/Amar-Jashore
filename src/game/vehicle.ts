@@ -227,6 +227,7 @@ export function vehicleContactShadow(width: number, length: number): THREE.Mesh 
   );
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.024;
+  mesh.userData.contactShadow = true;
   return mesh;
 }
 

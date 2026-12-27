@@ -221,7 +221,7 @@ export class RepairShopLayer {
     }
     this.parts = parts.build('Workshops');
     this.mechanics = [0x2f5d8a, 0x2f5d8a, 0x9a5a2a].map((overall, i) =>
-      this.crowd.add({ shirt: overall, pants: overall, skin: [0x7a4f36, 0x6b432e, 0x8d5f40][i], helmet: i === 2 }));
+      this.crowd.add({ shirt: overall, pants: overall, skin: [0x7a4f36, 0x6b432e, 0x8d5f40][i], helmet: i === 2, uniform: true }));
     this.group.add(this.parts, this.crowd.mesh);
   }
 

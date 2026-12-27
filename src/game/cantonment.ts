@@ -115,7 +115,7 @@ export class CantonmentGarrison {
     }
     this.posts = parts.build('Garrison posts');
     this.spare = Array.from({ length: FIGURES }, (_, i) =>
-      this.crowd.add({ shirt: [0x4d5c34, 0x55613b, 0x465430][i % 3], pants: 0x3c4a2a, skin: [0x7a4f36, 0x8d5f40, 0x6b432e][i % 3], helmet: true }));
+      this.crowd.add({ shirt: [0x4d5c34, 0x55613b, 0x465430][i % 3], pants: 0x3c4a2a, skin: [0x7a4f36, 0x8d5f40, 0x6b432e][i % 3], helmet: true, uniform: true }));
     this.rifles = new THREE.InstancedMesh(rifleGeometry(), new THREE.MeshLambertMaterial({ color: 0x1c1b19 }), FIGURES);
     this.rifles.frustumCulled = false;
     this.rifles.count = 0;

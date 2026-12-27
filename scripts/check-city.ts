@@ -11,6 +11,7 @@ import { RoadNavigation } from '../src/game/navigation';
 import { PhysicsWorld } from '../src/game/physics';
 import { FollowCamera } from '../src/game/camera';
 import { TrafficManager } from '../src/game/traffic';
+import { AmbulanceService } from '../src/game/ambulance';
 import { PlayerVehicle, getVehicleSpec } from '../src/game/vehicle';
 import { WorldPropsManager } from '../src/game/worldProps';
 import { projectPlaces } from '../src/world/places';
@@ -171,6 +172,65 @@ for (const [index, substring] of locations.entries()) {
     plants.update(1 / 60, i / 60, p.x, p.z);
   }
   assert(traffic.group.children.length > 0, `Traffic appears at ${substring}`);
+}
+
+// Someone run over is fetched by an ambulance that comes by road, and people run from a burning car
+const rescue = new AmbulanceService(plants, (from, to) => navigation.findShortestRoute(from.x, from.z, to.x, to.z).points.slice(1, -1),
+  (x, z) => traffic.nearestRoad(x, z), (x, z) => roadGrid.isOnRoad(x, z), world);
+let [fetched, offRoad, driven] = [0, 0, 0];
+const waits: number[] = [];
+for (const substring of locations) {
+  const place = places.find((p) => p.name.includes(substring))!;
+  const spot = navigation.findNearestRoadPoint(place.x, place.z);
+  let at = traffic.nearestRoad(spot.x, spot.z)!;
+  const heading = Math.atan2(-(at.ends[1].x - at.ends[0].x), -(at.ends[1].z - at.ends[0].z));
+  rescue.reset();
+  traffic.reset();
+  plants.rebuildForQuality('high');
+  let time = 0;
+  const step = (cars: boolean) => {
+    time += 1 / 30;
+    if (cars) traffic.update(1 / 30, at.x, at.z, heading);
+    plants.update(1 / 30, time, at.x, at.z);
+    rescue.update(1 / 30, time, at.x, at.z, heading, [...traffic.obstacles(), { x: at.x, z: at.z, halfL: 2.2, halfW: 1.3 }]);
+    traffic.emergency = rescue.presence;
+  };
+  for (let i = 0; i < 90; i++) step(true);
+  const people = (plants as unknown as { pedestrians: { x: number; z: number; path?: object; tumble?: object; flight?: object }[] }).pedestrians;
+  const walkers = people.filter((p) => p.path && Math.hypot(p.x - at.x, p.z - at.z) < 140);
+  if (!walkers.length) { console.log(`no walkers at ${substring}`); continue; }
+  const victim = walkers[0];
+  at = traffic.nearestRoad(victim.x, victim.z)!;
+  assert(plants.strike(victim.x, victim.z, heading, 1, 2.2, { x: -Math.sin(heading) * 11, z: -Math.cos(heading) * 11 }) > 0, 'the car hits someone');
+  const hurt = people.filter((p) => p.tumble).length;
+  const from = time;
+  while (people.some((p) => p.tumble) && time - from < 100) {
+    step(true);
+    const seen = rescue.presence;
+    if (seen?.hurried) {
+      driven++;
+      if (!roadGrid.isOnRoad(seen.x, seen.z)) offRoad++;
+    }
+  }
+  if (!people.some((p) => p.tumble)) { fetched++; waits.push(Math.round(time - from)); }
+  else console.log(`nobody came to ${substring}`, hurt, rescue.active);
+}
+console.log(`ambulance: ${fetched} fetched after ${waits.join(', ')} s, ${driven ? Math.round(offRoad / driven * 100) : 0}% of the drive off the asphalt`);
+assert(fetched >= 4 && offRoad < driven * 0.08, 'an ambulance gets to people by road');
+rescue.reset();
+{
+  const people = (plants as unknown as { pedestrians: { x: number; z: number; path?: object; flight?: object }[] }).pedestrians;
+  const market = places.find((p) => p.name.includes('New Market'))!;
+  for (let i = 0; i < 90; i++) plants.update(1 / 30, i / 30, market.x, market.z);
+  const fire = people.find((p) => p.path)!;
+  const seat = { x: fire.x + 6, z: fire.z };
+  for (let i = 0; i < 5; i++) plants.update(1 / 30, i / 30, seat.x, seat.z);
+  plants.setAlarm(seat);
+  for (let i = 0; i < 120; i++) plants.update(1 / 30, i / 30, seat.x, seat.z);
+  assert(plants.panicked > 0 && Math.hypot(fire.x - seat.x, fire.z - seat.z) > 11, 'people run from a fire');
+  plants.setAlarm(null);
+  for (let i = 0; i < 2400 && people.some((p) => p.flight); i++) plants.update(1 / 30, i / 30, seat.x, seat.z);
+  assert(!people.some((p) => p.flight), 'and walk back once it is out');
 }
 
 const exact = new BuildingSpatialGrid();

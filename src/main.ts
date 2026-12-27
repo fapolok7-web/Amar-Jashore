@@ -36,6 +36,8 @@ import {
   type ResolvedMission,
 } from './game/missions';
 import { TrafficManager } from './game/traffic';
+import { setTrafficNight } from './game/trafficPaint';
+import { AmbulanceService } from './game/ambulance';
 import { WorldPropsManager } from './game/worldProps';
 import { LivingWorldManager } from './game/livingWorld';
 import { CantonmentGarrison } from './game/cantonment';
@@ -429,6 +431,10 @@ async function bootstrap() {
   worldProps.bake(renderer);
   scene.add(worldProps.group);
   worldProps.onLanding = (force) => audio.playLanding(force);
+  const ambulance = new AmbulanceService(worldProps, (from, to) => nav.findShortestRoute(from.x, from.z, to.x, to.z).points.slice(1, -1),
+    (x, z) => traffic.nearestRoad(x, z), (x, z) => roadGrid.isOnRoad(x, z), physics);
+  scene.add(ambulance.group);
+
   const divider = buildChanchraDivider(projection, obstacles, worldProps.treeModels.coconut, worldProps.foliage);
   scene.add(divider.group);
 
@@ -640,6 +646,7 @@ async function bootstrap() {
 
     player.resetAt(startPt.x, startPt.z, spawnHeading);
     damage.repair();
+    ambulance.reset();
     traffic.reset();
     traffic.update(0, startPt.x, startPt.z, spawnHeading);
     followCam.snapToVehicle(
@@ -723,6 +730,8 @@ async function bootstrap() {
     hud.showToast(message);
     if (getActiveTarget()) recomputeRoute();
   }
+
+  let nextPrepare = 0;
 
   function tellFire(): void {
     const strings = t(save.settings.language);
@@ -879,6 +888,7 @@ async function bootstrap() {
     farms.setNightMode(isNight);
     workshops.setNightMode(isNightOrRain);
     damage.setNightMode(isNight);
+    setTrafficNight(isNight);
     publicSpaces.setNightMode(isNightOrRain);
     player.setNightMode(isNightOrRain);
     audio.setRainActive(cfg.timeOfDay === 'rain');
@@ -1047,7 +1057,7 @@ async function bootstrap() {
   // Dev-only handle for automated checks (stripped from production builds)
   if (import.meta.env.DEV) {
     Object.assign(window, { __game: {
-      player, physics, followCam, renderer, scene, traffic, worldProps, roadGrid, colliderGrid, nav, data, projection,
+      player, physics, followCam, renderer, scene, traffic, ambulance, worldProps, roadGrid, colliderGrid, nav, data, projection,
       missions, places, farms, garrison, drill, damage, shops, startMission, applySettings, postFx, lighting, glbVehicles, getVehicleSpec, getSave: () => save,
     } });
   }
@@ -1196,6 +1206,14 @@ async function bootstrap() {
       traffic.update(dt, pos.x, pos.z, player.heading);
       const knocked = low && worldProps.strike(pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity());
       if (knocked) audio.playPersonHit(knocked);
+      const burning = damage.health <= 15 && !flying;
+      worldProps.setAlarm(burning ? pos : null);
+      traffic.danger = burning;
+      ambulance.update(dt, totalTime, pos.x, pos.z, player.heading, ambulance.active ? [
+        ...traffic.obstacles(), { x: pos.x, z: pos.z, halfL: player.spec.halfLength, halfW: player.spec.halfWidth + 0.4 },
+      ] : []);
+      traffic.emergency = ambulance.presence;
+      audio.setSiren(altitude < 60 ? ambulance.siren(pos.x, pos.z) : 0);
       worldProps.update(dt, totalTime, pos.x, pos.z, player.getSpeedKmh() / 3.6, altitude);
       livingWorld.update(totalTime, pos.x, pos.z);
       garrison.update(totalTime, pos.x, pos.z);
@@ -1321,10 +1339,12 @@ async function bootstrap() {
       audio.updateEngine(0, false, player.spec.kind);
       audio.updateJet(0, 0, false);
       audio.setFire(0);
+      audio.setSiren(0);
     }
 
     if (isMenu(screen)) {
       stillFrames = 0;
+      if (now > nextPrepare && traffic.prepare()) nextPrepare = now + 250; // spread out, so the showroom keeps turning smoothly
       if (!renderer.getContext().isContextLost()) renderShowroom(screen, dt);
       return;
     }
@@ -1357,8 +1377,8 @@ async function bootstrap() {
       publicSpaces.update(x, z, save.settings.graphics, totalTime);
       terrain.updateWater(totalTime);
       lighting.follow(pos.x, pos.z, followCam.camera.position, totalTime, altitude);
+      if (isPlaying) adaptResolution(frameTime); // before drawing: a change of size empties the picture
       postFx.render(scene, followCam.camera);
-      if (isPlaying) adaptResolution(frameTime);
     }
   }
 

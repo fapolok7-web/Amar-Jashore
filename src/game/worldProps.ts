@@ -12,7 +12,7 @@ import {
   impostorFrame, seeded, TREE_KINDS, TREE_SHAPE, type TreeKind,
 } from '../world/foliage';
 import type { GraphicsQuality } from '../store/save';
-import { Crowd } from './people';
+import { Crowd, townsperson } from './people';
 
 interface TreePoint extends Point2D { kind: TreeKind; size: number; yaw: number; tint: number }
 interface WalkPath { a: Point2D; b: Point2D; length: number; y: number }
@@ -28,9 +28,18 @@ interface Pedestrian {
   height: number;
   /** Set from the moment a car hits them until they are back on their path. */
   tumble?: Tumble;
+  flight?: Flight;
+  /** Seconds before someone taken to hospital can turn up again somewhere else. */
+  away: number;
 }
 /** A knocked-over walker: flies, bounces, lies a moment, gets up and hurries back. Position is the middle of the body. */
-interface Tumble { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; pitch: number; spin: number; down: number; up: number }
+interface Tumble { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; pitch: number; spin: number; down: number; up: number; waiting: boolean; carried?: boolean }
+export type Casualty = Tumble;
+/** Running from a fire. */
+interface Flight { x: number; z: number; yaw: number; pace: number; turn: number; calm: number }
+const PANIC = 42;
+const CLOSE = 15;
+const SAFE = 40;
 const MIDDLE = 0.9;
 interface GrassTuft { matrix: THREE.Matrix4; tint: THREE.Color }
 
@@ -61,6 +70,10 @@ export class WorldPropsManager {
   private priorZ = Infinity;
   private pedCheck = 0;
   private nextWalk = 0;
+  private alarm: Point2D | null = null;
+  private readonly medics: number[] = [];
+  /** How many are running for their lives. */
+  panicked = 0;
   /** Called with the landing speed when someone hits the ground. */
   onLanding: (force: number) => void = () => undefined;
   readonly treeCount: number;
@@ -278,21 +291,14 @@ export class WorldPropsManager {
 
     this.gardens = garden.build('Park beds and benches');
     this.group.add(this.farTrees, this.grass, this.gardens, this.crowd.mesh);
-    const shirts = [0xb1543f, 0x6f9aa0, 0xd7cca7, 0x5b62a0, 0x8a3f5a, 0x5c7d45, 0xe8e4da, 0x2f6f73];
-    const lowers = [0x2c3440, 0x3d4a5c, 0x5a4a3a, 0x24262b];
-    const wraps = [0x3f7f5f, 0xa5324a, 0x37589a, 0xc9772f, 0x7b4a92];
     const skins = [0x8a5a3c, 0xa06a45, 0x75482f, 0xb27b54];
     for (let i = 0; i < 24; i++) {
-      const wrap = i % 3 === 1;
-      const id = this.crowd.add({
-        shirt: wrap && i % 2 ? wraps[i % wraps.length] : shirts[i % shirts.length],
-        pants: wrap ? wraps[i % wraps.length] : lowers[i % lowers.length],
-        skin: skins[i % skins.length], wrap,
-      });
+      const id = this.crowd.add(townsperson(i));
       this.pedestrians.push({
-        id, x: 0, z: 0, step: 0, speed: 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: 0.92 + (i * 7 % 10) * 0.014,
+        id, x: 0, z: 0, step: 0, speed: 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: 0.92 + (i * 7 % 10) * 0.014, away: 0,
       });
     }
+    for (let i = 0; i < 2; i++) this.medics.push(this.crowd.add({ shirt: 0xf4f6f6, pants: 0x1f4f8f, skin: skins[i], uniform: true }));
   }
 
   /** Photographs the detailed trees for distant cards. Needs a live renderer, so it is separate from construction. */
@@ -432,11 +438,113 @@ export class WorldPropsManager {
       p.tumble = {
         x: p.x, y: p.path.y + MIDDLE, z: p.z,
         vx: velocity.x / speed * throwSpeed + cos * aside, vy: Math.min(9.5, 2.8 + speed * 0.28), vz: velocity.z / speed * throwSpeed - sin * aside,
-        yaw: heading, pitch: 0, spin: -(4 + Math.min(9, speed * 0.4)), down: 0, up: 0,
+        yaw: heading, pitch: 0, spin: -(4 + Math.min(9, speed * 0.4)), down: 0, up: 0, waiting: true,
       };
+      p.flight = undefined;
       hardest = Math.max(hardest, speed);
     }
     return hardest;
+  }
+
+  /** Something is burning here: whoever is near runs from it. Null once it is over. */
+  setAlarm(place: Point2D | null): void {
+    this.alarm = place && { x: place.x, z: place.z };
+  }
+
+  /** The nearest person lying hurt with nobody seeing to them yet. */
+  casualty(x: number, z: number, within: number): Casualty | null {
+    let nearest: Casualty | null = null;
+    for (const { tumble } of this.pedestrians) {
+      if (!tumble?.waiting || tumble.down < 0.6) continue;
+      const far = Math.hypot(tumble.x - x, tumble.z - z);
+      if (far < within) [nearest, within] = [tumble, far];
+    }
+    return nearest;
+  }
+
+  isDown(casualty: Casualty): boolean {
+    return casualty.waiting && this.pedestrians.some((p) => p.tumble === casualty);
+  }
+
+  /** No help is coming: they get up by themselves. */
+  letUp(casualty: Casualty): void {
+    casualty.waiting = casualty.carried = false;
+  }
+
+  carry(casualty: Casualty, x: number, y: number, z: number, yaw: number): void {
+    Object.assign(casualty, { x, y, z, yaw, vx: 0, vy: 0, vz: 0, pitch: -Math.PI / 2, carried: true });
+  }
+
+  /** Into the ambulance. */
+  takeAway(casualty: Casualty): void {
+    for (const p of this.pedestrians) {
+      if (p.tumble !== casualty) continue;
+      p.tumble = p.path = undefined;
+      p.away = 40;
+      this.crowd.hide(p.id);
+    }
+  }
+
+  placeCrew(i: number, x: number, z: number, yaw: number, phase: number, stride: number, arms: number): void {
+    this.crowd.place(this.medics[i], x, 0.05, z, yaw, phase, stride, 1, arms);
+  }
+
+  hideCrew(): void {
+    for (const id of this.medics) this.crowd.hide(id);
+  }
+
+  private updateFlight(p: Pedestrian, f: Flight, dt: number, home: Point2D, ground: number): void {
+    const { alarm } = this;
+    const danger = alarm ? Math.hypot(f.x - alarm.x, f.z - alarm.z) : Infinity;
+    let [dx, dz] = [home.x - f.x, home.z - f.z];
+    let pace = 0;
+    let arms = 0;
+    if (alarm && danger < SAFE) {
+      // Straight away from the flames at first, then this way and that without knowing where to go
+      f.turn += dt;
+      const lost = THREE.MathUtils.smoothstep(danger, CLOSE, CLOSE + 8);
+      const inward = THREE.MathUtils.smoothstep(danger, SAFE - 12, SAFE - 2) * 0.9;
+      const away = Math.atan2(alarm.x - f.x, alarm.z - f.z) + (p.id % 2 ? 1 : -1) * lost * (1.15 + inward) + Math.sin(f.turn * 0.9 + p.id) * (0.3 + 0.9 * lost);
+      [dx, dz] = [-Math.sin(away), -Math.cos(away)];
+      pace = f.pace;
+      arms = p.id % 3 ? -2.5 : -0.5;
+      f.calm = 0;
+      this.panicked++;
+    } else if (alarm) {
+      // Ran further than that: stops and stares at it
+      [dx, dz] = [alarm.x - f.x, alarm.z - f.z];
+      arms = p.id % 2 ? -0.4 : 0;
+    } else {
+      f.calm += dt;
+      const far = Math.hypot(dx, dz);
+      if (far < 0.25) { p.flight = undefined; return; }
+      if (f.calm > 1.5) pace = 1.7;
+    }
+    const length = Math.hypot(dx, dz) || 1;
+    dx /= length;
+    dz /= length;
+    if (pace > 0) {
+      const step = Math.min(pace * dt, alarm ? Infinity : length);
+      // Round a wall rather than through it
+      let clear = false;
+      for (const turn of [0, 0.7, -0.7, 1.4, -1.4]) {
+        const [c, s] = [Math.cos(turn), Math.sin(turn)];
+        const [ax, az] = [dx * c - dz * s, dx * s + dz * c];
+        if (alarm && (this.buildings.blocksPlacement({ x: f.x + ax * 0.9, z: f.z + az * 0.9 }, 0.3) || this.water?.contains(f.x + ax * 1.2, f.z + az * 1.2, 0.3))) continue;
+        [dx, dz] = [ax, az];
+        clear = true;
+        break;
+      }
+      if (clear) {
+        f.x += dx * step;
+        f.z += dz * step;
+        p.phase += dt * pace * 3.1;
+      }
+    }
+    const yaw = Math.atan2(-dx, -dz);
+    f.yaw += Math.atan2(Math.sin(yaw - f.yaw), Math.cos(yaw - f.yaw)) * (1 - Math.exp(-9 * dt));
+    [p.x, p.z] = [f.x, f.z];
+    this.crowd.place(p.id, f.x, ground, f.z, f.yaw, p.phase, pace > 3 ? 0.95 : pace ? 0.5 : 0, p.height, arms);
   }
 
   private updateTumble(p: Pedestrian, t: Tumble, dt: number, home: Point2D, ground: number): void {
@@ -451,6 +559,12 @@ export class WorldPropsManager {
       p.phase += dt * 13;
       [p.x, p.z] = [t.x, t.z];
       this.crowd.place(p.id, t.x, ground, t.z, Math.atan2(-dx, -dz), p.phase, 0.8, p.height);
+      return;
+    }
+    if (t.carried) {
+      const back = MIDDLE * Math.sin(t.pitch);
+      [p.x, p.z] = [t.x, t.z];
+      this.crowd.place(p.id, t.x + Math.sin(t.yaw) * back, t.y, t.z + Math.cos(t.yaw) * back, t.yaw, p.phase, 0, p.height, 0, t.pitch);
       return;
     }
     const lying = ground + 0.16;
@@ -476,7 +590,8 @@ export class WorldPropsManager {
       t.vx *= slow;
       t.vz *= slow;
       t.down += dt;
-      if (t.down > 2.2) t.up = Math.min(1, t.up + dt * 1.3);
+      if (t.down > 110) t.waiting = false; // an ambulance that never came
+      if (t.down > 2.2 && !t.waiting) t.up = Math.min(1, t.up + dt * 1.3);
     }
     const next = { x: t.x + t.vx * dt, z: t.z + t.vz * dt };
     if (this.buildings.blocksPlacement(next, 0.3)) {
@@ -491,7 +606,7 @@ export class WorldPropsManager {
     const back = MIDDLE * Math.sin(pitch);
     [p.x, p.z] = [t.x, t.z];
     this.crowd.place(p.id, t.x + Math.sin(t.yaw) * back, middle - MIDDLE * Math.cos(pitch), t.z + Math.cos(t.yaw) * back,
-      t.yaw, p.phase, flying ? 0.9 : 0.12, p.height, flying ? -2.3 : -0.9 * (1 - rise), pitch);
+      t.yaw, p.phase, flying ? 0.9 : 0.12, p.height, flying ? -2.3 : t.waiting ? -0.25 : -0.9 * (1 - rise), pitch);
   }
 
   update(dt: number, time: number, x: number, z: number, carSpeed = 0, altitude = 0): void {
@@ -525,12 +640,14 @@ export class WorldPropsManager {
       const count = this.quality === 'high' ? 24 : this.quality === 'medium' ? 15 : 7;
       this.pedestrians.forEach((ped, i) => {
         if (i >= count) {
-          ped.path = ped.tumble = undefined;
+          ped.path = ped.tumble = ped.flight = undefined;
           this.crowd.hide(ped.id);
           return;
         }
         if (ped.path && Math.hypot(ped.x - x, ped.z - z) < 148) return;
-        ped.tumble = undefined;
+        ped.tumble = ped.flight = undefined;
+        ped.away -= 1.4;
+        if (ped.away > 0) return;
         const path = nearby[this.nextWalk++ % nearby.length];
         if (!path) {
           ped.path = undefined;
@@ -543,10 +660,11 @@ export class WorldPropsManager {
       });
     }
 
+    this.panicked = 0;
     for (const p of this.pedestrians) {
       const path = p.path;
       if (!path) continue;
-      if (!p.tumble) p.step += p.direction * p.speed * dt;
+      if (!p.tumble && !p.flight) p.step += p.direction * p.speed * dt;
       if (p.step < 0 || p.step > path.length) {
         p.direction *= -1;
         p.step = THREE.MathUtils.clamp(p.step, 0, path.length);
@@ -558,6 +676,13 @@ export class WorldPropsManager {
       if (p.tumble) {
         this.updateTumble(p, p.tumble, dt, point, path.y);
         continue;
+      }
+      if (!p.flight && this.alarm && Math.hypot(p.x - this.alarm.x, p.z - this.alarm.z) < PANIC) {
+        p.flight = { x: p.x, z: p.z, yaw: Math.atan2(-dx * p.direction, -dz * p.direction), pace: 4.3 + (p.id * 7 % 10) * 0.16, turn: p.id, calm: 0 };
+      }
+      if (p.flight) {
+        this.updateFlight(p, p.flight, dt, point, path.y);
+        if (p.flight) continue;
       }
       if (this.roads.blocksPlacement(point, 0.34, false) || this.buildings.blocksPlacement(point, 0.34)) {
         p.path = undefined;

@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Point2D } from '../world/projection';
 import type { TrafficRoad } from '../world/roads';
 import type { GraphicsQuality } from '../store/save';
-import { createVehicleMesh, getVehicleSpec, vehicleContactShadow } from './vehicle';
+import { vehicleContactShadow } from './vehicle';
+import { HAND_BUILT, wheelGeometry, type LampPlace, type WheelKind, type WheelPlace } from './trafficModels';
+import { repaint, trafficMaterial, windowMaterial } from './trafficPaint';
 import type { StreetSignals } from '../world/streets';
 import type { PhysicsWorld } from './physics';
 import { dentGeometry, type Shape } from './carDamage';
@@ -19,6 +20,14 @@ interface Corridor extends TrafficRoad {
   /** Inside the cantonment, where most of the traffic is military. */
   army: boolean;
 }
+
+/** Colours each kind comes in. */
+const PAINTS: Record<(typeof kinds)[number], number[]> = {
+  sedan: [0xe9ebea, 0x9ea4a8, 0x1c1f23, 0x7a1f22, 0x24405e], suv: [0x23272b, 0xe6e7e4, 0x5a1a1e, 0x8b9398], van: [0xeeeeea, 0xc9cdce, 0x2c4a66],
+  bus: [0x1f7a4c, 0x1d5b9c, 0xb52c26], truck: [0x2f6fb0, 0xd98a1c, 0x2b7a4b], cng: [0x1d7a45, 0x176b3d], easybike: [0xc4262c, 0x1f6fb2, 0x2d8a4e, 0xd9851e],
+  rickshaw: [0x2f7fc1, 0xc2324f, 0x2c9a63], bike: [0xb01c22, 0x1b1d20, 0x1f4f94],
+};
+const WHEEL_KINDS: WheelKind[] = ['car', 'heavy', 'scooter', 'moto', 'cycle'];
 
 interface TrafficAgent {
   army: boolean;
@@ -48,6 +57,14 @@ interface TrafficAgent {
   /** Bodywork of its own, once it has been dented. */
   shapes?: Map<THREE.Mesh, Shape | undefined>;
   wreck?: Wreck;
+  wheels: WheelPlace[];
+  lamps: LampPlace[];
+  /** Metres rolled, which turns the wheels. */
+  rolled: number;
+  /** How far the front wheels are turned, and which way it faced a moment ago. */
+  steer: number;
+  yaw: number;
+  braking: boolean;
 }
 
 /** A vehicle that was hit too hard to drive on. It flies, slides and spins, and then lies where it stopped. */
@@ -66,7 +83,7 @@ const MAX_WRECKS = 6;
 
 /** Half width, half length, half height and mass (tonnes) used for collisions. */
 const FOOTPRINT: Record<Kind, [number, number, number, number]> = {
-  easybike: [0.66, 1.3, 0.8, 0.45], cng: [0.68, 1.25, 0.8, 0.5], sedan: [0.86, 2.15, 0.7, 1.2],
+  easybike: [0.66, 1.3, 0.8, 0.45], cng: [0.68, 1.25, 0.8, 0.5], sedan: [0.86, 2.15, 0.7, 1.2], suv: [0.88, 2.13, 0.85, 1.6],
   van: [0.97, 2.45, 1.0, 2.1], bike: [0.34, 1.0, 0.7, 0.25], bus: [1.1, 3.4, 1.25, 9],
   rickshaw: [0.6, 1.35, 0.7, 0.2], truck: [1.12, 3.1, 1.2, 8],
   army_jeep: [0.86, 2.05, 0.85, 1.9], army_truck: [1.15, 3.55, 1.35, 9], army_apc: [1.2, 3.55, 1.05, 13],
@@ -79,186 +96,10 @@ interface SpawnPoint {
   z: number;
 }
 
-const kinds = ['easybike', 'cng', 'sedan', 'van', 'bike', 'bus', 'rickshaw', 'truck', 'cng'] as const;
+const kinds = ['easybike', 'cng', 'sedan', 'van', 'bike', 'bus', 'rickshaw', 'truck', 'cng', 'suv'] as const;
 type Kind = (typeof kinds)[number] | ArmyKind;
 const CRUISE: Partial<Record<Kind, number>> = { rickshaw: 3.6, easybike: 5.2, cng: 7.4, van: 9.4, army_jeep: 9.2, army_truck: 7.6, army_apc: 7 };
 const isArmy = (kind: Kind): kind is ArmyKind => (ARMY_KINDS as readonly string[]).includes(kind);
-
-function staticTrafficModel(group: THREE.Group): THREE.Group {
-  group.updateMatrixWorld(true);
-  const materials = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const dispose = new Set<THREE.BufferGeometry>();
-  group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || Array.isArray(object.material)) return;
-    const part = object.geometry.index ? object.geometry.toNonIndexed() : object.geometry.clone();
-    part.applyMatrix4(object.matrixWorld);
-    if (!(object.material as THREE.MeshStandardMaterial).map) part.deleteAttribute('uv');
-    const list = materials.get(object.material) ?? [];
-    list.push(part);
-    materials.set(object.material, list);
-    dispose.add(object.geometry);
-  });
-  const result = new THREE.Group();
-  for (const [material, parts] of materials) {
-    const geometry = mergeGeometries(parts);
-    if (geometry) result.add(new THREE.Mesh(geometry, material));
-    for (const part of parts) part.dispose();
-  }
-  for (const geometry of dispose) geometry.dispose();
-  return result;
-}
-
-function makeRickshaw(color: string): THREE.Group {
-  const group = new THREE.Group();
-  group.add(vehicleContactShadow(1.7, 2.9));
-  const steel = new THREE.MeshStandardMaterial({ color: 0x536066, roughness: 0.55, metalness: 0.39 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x282626, roughness: 0.91 });
-  const canvas = new THREE.MeshStandardMaterial({ color, roughness: 0.91, side: THREE.DoubleSide });
-  const seat = new THREE.MeshStandardMaterial({ color: 0x904f46, roughness: 0.83 });
-  const driver = new THREE.MeshLambertMaterial({ color: 0x7eaa9d });
-  const skin = new THREE.MeshLambertMaterial({ color: 0x9d6946 });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xefbc59, roughness: 0.72 });
-  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) => {
-    const object = new THREE.Mesh(geometry, material);
-    object.position.set(x, y, z);
-    group.add(object);
-    return object;
-  };
-  add(new THREE.BoxGeometry(1.08, 0.18, 1.0), steel, 0, 0.49, 0.43);
-  add(new THREE.BoxGeometry(0.98, 0.17, 0.49), seat, 0, 0.74, 0.51);
-  add(new THREE.BoxGeometry(0.99, 0.37, 0.10), canvas, 0, 0.86, 0.78);
-  add(new THREE.BoxGeometry(1.02, 0.04, 0.11), gold, 0, 0.72, 0.86);
-  const top = add(new THREE.CylinderGeometry(0.54, 0.54, 1.12, 12, 1, true, -Math.PI / 2, Math.PI), canvas, 0, 1.04, 0.43);
-  top.rotation.z = Math.PI / 2;
-  const loop = new THREE.TorusGeometry(0.41, 0.035, 7, 16).rotateY(Math.PI / 2);
-  const spokes = new THREE.CylinderGeometry(0.012, 0.012, 0.77, 4);
-  for (const [x, z] of [[0, -0.94], [-0.56, 0.57], [0.56, 0.57]]) {
-    add(loop, rubber, x, 0.41, z);
-    for (let i = 0; i < 4; i++) add(spokes, steel, x, 0.41, z).rotation.x = i * Math.PI / 4;
-  }
-  add(new THREE.BoxGeometry(0.07, 0.09, 1.52), steel, 0, 0.53, -0.31);
-  add(new THREE.CylinderGeometry(0.036, 0.036, 0.65, 6).rotateZ(Math.PI / 2), steel, 0, 0.97, -0.76);
-  add(new THREE.CylinderGeometry(0.19, 0.15, 0.43, 7), driver, 0, 1.01, -0.48).rotation.x = -0.23;
-  add(new THREE.SphereGeometry(0.117, 8, 6), skin, 0, 1.35, -0.52);
-  return group;
-}
-
-function makeCommercialVehicle(kind: 'bus' | 'truck'): THREE.Group {
-  const group = new THREE.Group();
-  const isBus = kind === 'bus';
-  const length = isBus ? 6.8 : 6.2;
-  const paint = new THREE.MeshStandardMaterial({ color: isBus ? 0x318367 : 0xe6a136, roughness: 0.52, metalness: 0.13 });
-  const trim = new THREE.MeshStandardMaterial({ color: isBus ? 0xeee1bb : 0xaf3e35, roughness: 0.63 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x263b45, roughness: 0.23, metalness: 0.25 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x272729, roughness: 0.89 });
-  const roof = new THREE.MeshStandardMaterial({ color: isBus ? 0xe5dfcd : 0x335579, roughness: 0.67 });
-  const lamp = new THREE.MeshBasicMaterial({ color: 0xee5a42 });
-  const headlamp = new THREE.MeshBasicMaterial({ color: 0xffe8be });
-  const box = (material: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    mesh.position.set(x, y, z);
-    group.add(mesh);
-  };
-  group.add(vehicleContactShadow(3, length + 1));
-  box(dark, 2.08, 0.40, length - 0.08, 0, 0.56, 0);
-  box(paint, 2.18, 1.31, isBus ? length : 2.05, 0, 1.18, isBus ? 0 : -2.04);
-  if (isBus) {
-    box(trim, 2.20, 0.22, length + 0.01, 0, 1.44, 0);
-    box(paint, 2.10, 0.97, length - 0.1, 0, 2.06, 0);
-    box(roof, 2.19, 0.15, length - 0.04, 0, 2.55, 0);
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 6; i++) box(glass, 0.025, 0.56, 0.85, side * 1.06, 2.16, -2.62 + i * 1.02);
-    }
-    box(glass, 1.79, 0.69, 0.06, 0, 2.04, -length / 2);
-    box(glass, 1.69, 0.45, 0.06, 0, 2.06, length / 2);
-  } else {
-    box(roof, 2.20, 1.63, 3.87, 0, 1.63, 1);
-    box(trim, 2.23, 0.58, 3.91, 0, 0.86, 0.98);
-    box(glass, 1.79, 0.49, 0.07, 0, 1.59, -3.08);
-    box(trim, 2.25, 0.17, 0.31, 0, 1.95, -2.99);
-    for (let i = 0; i < 5; i++) {
-      box(trim, 2.22, 0.028, 0.08, 0, 1.33 + i * 0.15, 2.94);
-    }
-  }
-  const tireGeometry = new THREE.CylinderGeometry(0.40, 0.40, 0.26, 12).rotateZ(Math.PI / 2);
-  const hubGeometry = new THREE.CylinderGeometry(0.19, 0.19, 0.28, 10).rotateZ(Math.PI / 2);
-  for (const x of [-1.02, 1.02]) {
-    for (const z of isBus ? [-2.18, 2.14] : [-2.01, 0.90, 1.90]) {
-      for (const [geometry, material] of [[tireGeometry, dark], [hubGeometry, trim]] as const) {
-        const wheel = new THREE.Mesh(geometry, material);
-        wheel.position.set(x, 0.4, z);
-        group.add(wheel);
-      }
-    }
-    box(lamp, 0.19, 0.24, 0.07, x * 0.91, 0.87, length * 0.5);
-    box(headlamp, 0.24, 0.13, 0.07, x * 0.89, 0.84, -length * 0.5);
-  }
-  return group;
-}
-
-function makeTouringVan(color: string): THREE.Group {
-  const group = new THREE.Group();
-  const length = 4.9;
-  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.22 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x25282e, roughness: 0.85 });
-  const trim = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.52, metalness: 0.3 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x20323c, roughness: 0.2, metalness: 0.35 });
-  const alloy = new THREE.MeshStandardMaterial({ color: 0xc2c7cc, roughness: 0.28, metalness: 0.72 });
-  const lamp = new THREE.MeshBasicMaterial({ color: 0xee5a42 });
-  const headlamp = new THREE.MeshBasicMaterial({ color: 0xffe8be });
-
-  const box = (material: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    mesh.position.set(x, y, z);
-    group.add(mesh);
-    return mesh;
-  };
-
-  group.add(vehicleContactShadow(2.45, length + 0.65));
-
-  // Lower chassis skirt & front/rear Euro bumpers
-  box(dark, 1.94, 0.26, length, 0, 0.38, 0);
-  box(dark, 1.90, 0.24, 0.24, 0, 0.44, -length * 0.5 + 0.06);
-  box(dark, 1.92, 0.24, 0.20, 0, 0.44, length * 0.5 - 0.06);
-
-  // Main Euro high-roof cargo body + sloped front hood/nose
-  box(paint, 1.92, 0.84, length - 0.72, 0, 0.88, 0.34);
-  box(paint, 1.88, 0.74, 3.68, 0, 1.66, 0.58);
-  box(paint, 1.86, 0.54, 0.82, 0, 0.78, -2.02);
-
-  // Sloped windshield + front grille + side cab windows
-  const windshield = box(glass, 1.64, 0.64, 0.08, 0, 1.54, -1.42);
-  windshield.rotation.x = -0.44;
-  box(dark, 1.24, 0.22, 0.06, 0, 0.74, -2.44);
-  box(trim, 1.94, 0.08, 3.74, 0, 1.04, 0.56);
-
-  for (const side of [-1, 1]) {
-    box(glass, 0.04, 0.44, 0.84, side * 0.94, 1.50, -0.84);
-    box(glass, 0.04, 0.44, 1.05, side * 0.94, 1.52, 0.28);
-    box(trim, 0.12, 0.14, 0.16, side * 1.01, 1.32, -1.28);
-  }
-
-  // Touring roof fairing + rear barn-door seam & high brake light
-  box(trim, 1.52, 0.10, 2.85, 0, 2.08, 0.68);
-  box(dark, 0.03, 1.48, 0.04, 0, 1.28, length * 0.5 - 0.02);
-  box(lamp, 0.38, 0.06, 0.05, 0, 1.98, length * 0.5);
-
-  const tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 14).rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.235, 10).rotateZ(Math.PI / 2);
-  for (const x of [-0.90, 0.90]) {
-    for (const z of [-1.54, 1.54]) {
-      const tire = new THREE.Mesh(tireGeo, dark);
-      tire.position.set(x, 0.36, z);
-      group.add(tire);
-      const rim = new THREE.Mesh(rimGeo, alloy);
-      rim.position.set(x, 0.36, z);
-      group.add(rim);
-    }
-    box(headlamp, 0.28, 0.13, 0.06, x * 0.80, 0.80, -2.42);
-    box(lamp, 0.16, 0.34, 0.06, x * 0.88, 0.92, length * 0.5);
-  }
-  return group;
-}
 
 function poseAt(corridor: Corridor, distance: number): { x: number; z: number; dx: number; dz: number } {
   let lo = 1;
@@ -280,6 +121,11 @@ function poseAt(corridor: Corridor, distance: number): { x: number; z: number; d
 export class TrafficManager {
   readonly group = new THREE.Group();
   private readonly models = new Map<string, THREE.Group>();
+  private readonly bodies = new Map<string, ReturnType<(typeof HAND_BUILT)['sedan']>>();
+  private readonly wheels = new Map<WheelKind, THREE.InstancedMesh>();
+  /** Brake lamps and indicators that are lit just now. */
+  private readonly lit = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff }), 160);
+  private clock = 0;
   private readonly spawnGrid = new Map<string, SpawnPoint[]>();
   private readonly exits = new Map<number, { corridor: Corridor; direction: -1 | 1 }[]>();
   private agents: TrafficAgent[] = [];
@@ -293,6 +139,10 @@ export class TrafficManager {
   onSmoke: (x: number, y: number, z: number) => void = () => {};
   /** A struck vehicle ran into something else. */
   onCrash: (force: number, mass: number) => void = () => {};
+  /** The player's car is burning: nobody drives up close to it. */
+  danger = false;
+  /** An ambulance on its way: everyone near keeps to the edge and lets it by. */
+  emergency: { x: number; z: number; halfL: number; halfW: number; hurried: boolean } | null = null;
 
   /** Gives every traffic vehicle a solid body the player can collide with. */
   attachPhysics(physics: PhysicsWorld): void {
@@ -301,6 +151,19 @@ export class TrafficManager {
 
   constructor(roads: TrafficRoad[], private readonly signals?: StreetSignals) {
     this.group.name = 'Local traffic';
+    for (const kind of WHEEL_KINDS) {
+      const mesh = new THREE.InstancedMesh(wheelGeometry(kind), trafficMaterial, 110);
+      mesh.name = `Traffic wheels ${kind}`;
+      mesh.frustumCulled = false; // spread around the player
+      mesh.count = 0;
+      this.wheels.set(kind, mesh);
+      this.group.add(mesh);
+    }
+    this.lit.name = 'Traffic lamps';
+    this.lit.frustumCulled = false;
+    this.lit.setColorAt(0, BRAKE);
+    this.lit.count = 0;
+    this.group.add(this.lit);
     for (const road of roads) {
       const points: Point2D[] = [];
       const distances: number[] = [];
@@ -354,7 +217,7 @@ export class TrafficManager {
 
   reset(): void {
     for (const agent of this.agents) this.release(agent);
-    this.group.clear();
+    for (const mesh of this.wheels.values()) mesh.count = 0;
     this.agents = [];
     this.spawnDelay = 0;
     this.hitCooldown = 0;
@@ -364,27 +227,96 @@ export class TrafficManager {
     return `${Math.floor(x / 96)},${Math.floor(z / 96)}`;
   }
 
-  private model(kind: Kind, index: number): THREE.Group {
+  /** The nearest spot on a road wide enough to drive on, with both ends of that stretch. */
+  nearestRoad(x: number, z: number): { x: number; z: number; ends: [Point2D, Point2D] } | null {
+    const near = new Set<Corridor>();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      for (const { corridor } of this.spawnGrid.get(this.cellKey(x + dx * 96, z + dz * 96)) ?? []) near.add(corridor);
+    }
+    let best: { x: number; z: number; ends: [Point2D, Point2D] } | null = null;
+    let closest = Infinity;
+    for (const { points } of near) for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      const [dx, dz] = [b.x - a.x, b.z - a.z];
+      const t = THREE.MathUtils.clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const spot = { x: a.x + dx * t, z: a.z + dz * t };
+      const far = Math.hypot(spot.x - x, spot.z - z);
+      if (far >= closest) continue;
+      closest = far;
+      best = { ...spot, ends: [a, b] };
+    }
+    return best;
+  }
+
+  /** Where the vehicles are, for whoever has to drive around them. */
+  obstacles(): { x: number; z: number; halfL: number; halfW: number }[] {
+    return this.agents.map(({ mesh, halfL, halfW, wreck }) => ({
+      x: mesh.position.x, z: mesh.position.z, halfL, halfW: wreck ? Math.max(halfW, halfL * 0.7) : halfW,
+    }));
+  }
+
+  /** The shape of a vehicle, made the first time it is needed. */
+  private bodyOf(kind: keyof typeof HAND_BUILT): ReturnType<(typeof HAND_BUILT)['sedan']> {
+    let model = this.bodies.get(kind);
+    if (!model) this.bodies.set(kind, model = HAND_BUILT[kind]());
+    return model;
+  }
+
+  private model(kind: Kind, index: number): { mesh: THREE.Group; wheels: WheelPlace[]; lamps: LampPlace[] } {
     if (isArmy(kind)) {
       let model = this.models.get(kind);
       if (!model) this.models.set(kind, model = makeArmyVehicle(kind));
-      return model.clone();
+      return { mesh: model.clone(), wheels: [], lamps: [] };
     }
-    const colors = kind === 'cng' ? ['#1f784e', '#218656'] :
-      kind === 'easybike' ? ['#ad394c', '#286da1', '#b66d35'] :
-        kind === 'van' ? ['#eeeae0', '#2e6e9e', '#646b73', '#214e3a'] :
-          ['#e4dbcd', '#3e6880', '#972e32'];
-    const color = colors[index % colors.length];
-    const key = `${kind}:${color}`;
+    const paint = PAINTS[kind][Math.floor(index / kinds.length + index) % PAINTS[kind].length];
+    const { body, windows, wheels, lamps } = this.bodyOf(kind);
+    const key = `${kind}:${paint}`;
     let model = this.models.get(key);
     if (!model) {
-      model = staticTrafficModel(kind === 'bus' || kind === 'truck' ? makeCommercialVehicle(kind)
-        : kind === 'van' ? makeTouringVan(color)
-          : kind === 'rickshaw' ? makeRickshaw(color)
-            : createVehicleMesh(getVehicleSpec(kind), color, false).group);
+      model = new THREE.Group();
+      model.userData.paint = paint;
+      const [halfW, halfL] = FOOTPRINT[kind];
+      model.add(vehicleContactShadow(halfW * 2 + 0.6, halfL * 2 + 0.7), new THREE.Mesh(repaint(body, paint), trafficMaterial));
+      if (windows) model.add(new THREE.Mesh(windows, windowMaterial));
       this.models.set(key, model);
     }
-    return model.clone();
+    return { mesh: model.clone(), wheels, lamps };
+  }
+
+  /** Makes one kind of vehicle ahead of time; false once all are ready. Called while the game has nothing better to do. */
+  prepare(): boolean {
+    const kind = (Object.keys(HAND_BUILT) as (keyof typeof HAND_BUILT)[]).find((name) => !this.bodies.has(name));
+    if (kind) this.bodyOf(kind);
+    return kind !== undefined;
+  }
+
+  /** Puts every wheel under its vehicle, turned as far as it has rolled. */
+  private drawWheels(): void {
+    for (const mesh of this.wheels.values()) mesh.count = 0;
+    let glowing = 0;
+    const blink = this.clock % 0.8 < 0.42;
+    for (const { mesh: vehicle, wheels, rolled, steer, lamps, braking, wreck } of this.agents) {
+      if (!wheels.length || !vehicle.visible) continue;
+      vehicle.updateMatrix();
+      for (const lamp of lamps) {
+        // A broken down vehicle flashes all its indicators for a while
+        const on = lamp.turn ? blink && (wreck ? wreck.age < 40 : Math.abs(steer) > 0.1 && Math.sign(steer) === -lamp.side) : braking && !wreck;
+        if (!on || glowing >= this.lit.instanceMatrix.count) continue;
+        this.lit.setColorAt(glowing, lamp.turn ? INDICATOR : BRAKE);
+        this.lit.setMatrixAt(glowing++, spin.makeScale(lamp.w, lamp.h, 1).setPosition(lamp.x, lamp.y, lamp.z).premultiply(vehicle.matrix));
+      }
+      for (const { kind, x, y, z, radius, width } of wheels) {
+        const mesh = this.wheels.get(kind)!;
+        if (mesh.count >= mesh.instanceMatrix.count) continue;
+        spin.makeRotationX(-rolled / radius).scale(size.set(width, radius, radius));
+        if (z < 0 && steer) spin.premultiply(turned.makeRotationY(steer));
+        spin.setPosition(x, y, z);
+        mesh.setMatrixAt(mesh.count++, spin.premultiply(vehicle.matrix));
+      }
+    }
+    for (const mesh of this.wheels.values()) if (mesh.count) mesh.instanceMatrix.needsUpdate = true;
+    this.lit.count = glowing;
+    if (glowing) this.lit.instanceMatrix.needsUpdate = this.lit.instanceColor!.needsUpdate = true;
   }
 
   private fillTraffic(x: number, z: number, heading: number, hidden: boolean): void {
@@ -414,17 +346,17 @@ export class TrafficManager {
       let kind: Kind = kinds[index % kinds.length];
       if (point.corridor.army && index % 6 !== 5) kind = (['army_jeep', 'army_truck', 'army_apc', 'army_truck', 'army_jeep'] as const)[index % 6];
       else if ((kind === 'bus' || kind === 'truck') && point.corridor.width < 6.3) kind = 'cng';
-      else if (kind === 'van' && point.corridor.width < 5.0) kind = 'sedan';
-      const mesh = this.model(kind, index);
+      else if ((kind === 'van' || kind === 'suv') && point.corridor.width < 5.0) kind = 'sedan';
+      const { mesh, wheels, lamps } = this.model(kind, index);
       mesh.position.set(point.x, point.corridor.elevation, point.z);
       this.group.add(mesh);
       this.agents.push({
-        mesh, corridor: point.corridor, distance: point.distance,
+        mesh, wheels, lamps, rolled: 0, steer: 0, yaw: NaN, braking: false, corridor: point.corridor, distance: point.distance,
         direction: point.corridor.oneWay || (index % 2 === 0 ? 1 : -1),
         army: isArmy(kind),
         speed: CRUISE[kind] ?? 9.8,
         currentSpeed: 2.7,
-        radius: kind === 'bus' || kind === 'truck' || kind === 'army_truck' || kind === 'army_apc' ? 2.65 : kind === 'van' ? 1.95 : kind === 'sedan' ? 1.55 : 1.03,
+        radius: kind === 'bus' || kind === 'truck' || kind === 'army_truck' || kind === 'army_apc' ? 2.65 : kind === 'van' ? 1.95 : kind === 'sedan' || kind === 'suv' ? 1.55 : 1.03,
         minRoadWidth: kind === 'bus' || kind === 'truck' ? 6.3 : kind === 'van' ? 5.0 : 0,
         halfW: FOOTPRINT[kind][0], height: FOOTPRINT[kind][2] * 2, halfL: FOOTPRINT[kind][1], mass: FOOTPRINT[kind][3],
         body: this.physics?.createMover(FOOTPRINT[kind][0], FOOTPRINT[kind][2], FOOTPRINT[kind][1]),
@@ -550,21 +482,20 @@ export class TrafficManager {
       z: THREE.MathUtils.clamp(dx * sin + dz * cos, -agent.halfL, agent.halfL),
       inX: dirX * cos - dirZ * sin, inZ: dirX * sin + dirZ * cos,
     };
-    let tint = 0x8b9094;
+    const tint: number = mesh.userData.paint ?? 0x8b9094;
+    agent.lamps = agent.lamps.filter((lamp) => Math.hypot(lamp.x - spot.x, lamp.z - spot.z) > 1.3); // smashed
     if (!agent.shapes) {
       agent.shapes = new Map();
       for (const part of mesh.children) {
-        if (!(part instanceof THREE.Mesh) || (part.material as THREE.Material).transparent) continue;
+        if (!(part instanceof THREE.Mesh) || part.userData.contactShadow) continue;
         // Big flat panels have no points in the middle that could give way, so they get some first
         const count = (part.geometry.index ?? part.geometry.getAttribute('position')).count;
-        part.geometry = count < 9000 ? finer.modify(part.geometry) : part.geometry.clone();
+        part.geometry = count < 24000 ? finer.modify(part.geometry) : part.geometry.clone();
         agent.shapes.set(part, undefined);
       }
     }
     for (const [part, shape] of agent.shapes) {
       agent.shapes.set(part, dentGeometry(part.geometry, spot, force * 1.5, Math.min(0.8, agent.height * 0.4), shape));
-      const paint = (part.material as THREE.MeshStandardMaterial).color;
-      if (paint && tint === 0x8b9094) tint = paint.getHex();
     }
     this.onBreak(x, mesh.position.y + 0.45, z, dirX * force * 0.6, dirZ * force * 0.6, force, tint);
   }
@@ -644,7 +575,7 @@ export class TrafficManager {
     mesh.rotation.y += wreck.spin * dt;
     mesh.rotation.z = wreck.roll + (wreck.rollTo ? 0 : Math.min(0.22, wreck.y * 0.3) * Math.sign(wreck.spin || 1));
     // The painted shadow belongs flat under it
-    for (const part of mesh.children) if (part instanceof THREE.Mesh && (part.material as THREE.Material).transparent) part.visible = Math.abs(mesh.rotation.z) < 0.05 && wreck.y < 0.05;
+    for (const part of mesh.children) if (part instanceof THREE.Mesh && part.userData.contactShadow) part.visible = Math.abs(mesh.rotation.z) < 0.05 && wreck.y < 0.05;
     if (body) {
       const half = mesh.rotation.y * 0.5;
       body.setTranslation({ x: mesh.position.x, y: 0, z: mesh.position.z }, true);
@@ -670,14 +601,16 @@ export class TrafficManager {
       for (let t = 0; t <= 0.6 && !hidden; t += 0.15) {
         const dx = camera.x + (playerX - camera.x) * t - position.x;
         const dz = camera.z + (playerZ - camera.z) * t - position.z;
-        hidden = camera.y + (1.2 - camera.y) * t < agent.height + 0.4 &&
+        hidden = camera.y + (1.2 - camera.y) * t < agent.height + 1.2 &&
           Math.abs(dx * cos - dz * sin) < agent.halfW + 0.5 && Math.abs(dx * sin + dz * cos) < agent.halfL + 0.5;
       }
       agent.mesh.visible = !hidden;
     }
+    this.drawWheels();
   }
 
   update(dt: number, playerX: number, playerZ: number, heading: number, onPlayerBump?: (intensity: number) => void): void {
+    this.clock += dt;
     this.hitCooldown = Math.max(0, this.hitCooldown - dt);
     this.spawnDelay -= dt;
     if (this.spawnDelay <= 0) {
@@ -774,8 +707,18 @@ export class TrafficManager {
         shut ||= obstructed;
         obstructed ||= free;
       }
+      const { emergency } = this;
+      if (emergency) {
+        const [dx, dz] = [emergency.x - mesh.position.x, emergency.z - mesh.position.z];
+        if (emergency.hurried && !aside && Math.hypot(dx, dz) < 45) {
+          const lane = Math.min(2.55, corridor.width * 0.22);
+          aside = THREE.MathUtils.clamp(corridor.width * 0.5 + 0.5 - agent.halfW - lane, 0, 1.6);
+          desiredSpeed = Math.min(desiredSpeed, 2.4);
+        }
+        yieldTo(emergency.x, emergency.z, emergency.halfL, emergency.halfW);
+      }
       agent.dodge += THREE.MathUtils.clamp(aside - agent.dodge, -1.6 * dt, 1.6 * dt);
-      yieldTo(playerX, playerZ, 2.4, 1);
+      yieldTo(playerX, playerZ, this.danger ? 12 : 2.4, 1);
       // Two vehicles waiting for each other at a junction: one eventually goes
       agent.blockedFor = obstructed ? agent.blockedFor + dt : agent.blockedFor >= 7 && agent.blockedFor < 10 ? agent.blockedFor + dt : 0;
       if (shut && agent.blockedFor > 4 && !corridor.oneWay) {
@@ -786,8 +729,10 @@ export class TrafficManager {
       if (agent.blockedFor >= 10) agent.blockedFor = 0;
 
       const change = desiredSpeed - agent.currentSpeed;
+      agent.braking = change < -0.5 || agent.currentSpeed < 0.3;
       agent.currentSpeed += THREE.MathUtils.clamp(change * (1 - Math.exp(-dt * 5)), -8.5 * dt, 2.4 * dt);
       agent.distance += dt * agent.currentSpeed * agent.direction;
+      agent.rolled += dt * agent.currentSpeed;
       if (agent.distance > corridor.length || agent.distance < 0) {
         if (!this.advanceCorridor(agent, fx, fz)) {
           this.release(agent);
@@ -796,6 +741,12 @@ export class TrafficManager {
         }
       }
       this.place(agent, dt, dt <= 0);
+      if (dt > 0) {
+        const swung = Math.atan2(Math.sin(mesh.rotation.y - agent.yaw), Math.cos(mesh.rotation.y - agent.yaw)) || 0;
+        const wanted = THREE.MathUtils.clamp((swung / Math.max(0.03, agent.currentSpeed * dt)) * agent.halfL * 1.25, -0.55, 0.55);
+        agent.steer += (wanted - agent.steer) * (1 - Math.exp(-dt * 6));
+        agent.yaw = mesh.rotation.y;
+      }
       // Without solid bodies (headless use) fall back to a distance check
       if (!agent.body && this.hitCooldown <= 0 &&
           Math.hypot(mesh.position.x - playerX, mesh.position.z - playerZ) < agent.radius + 1.25) {
@@ -803,9 +754,15 @@ export class TrafficManager {
         onPlayerBump?.(agent.radius > 2 ? 1.4 : 0.75);
       }
     }
+    this.drawWheels();
   }
 }
 
+const spin = new THREE.Matrix4();
+const turned = new THREE.Matrix4();
+const BRAKE = new THREE.Color(1, 0.07, 0.04);
+const INDICATOR = new THREE.Color(1, 0.5, 0.06);
+const size = new THREE.Vector3();
 const finer = new TessellateModifier(0.45, 5);
 
 /** Separation of two oriented rectangles (negative = overlapping), by the separating-axis test. */

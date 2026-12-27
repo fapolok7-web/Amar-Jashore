@@ -482,6 +482,39 @@ export class AudioEngine {
     window.setTimeout(() => this.playToneSequence([523.25, 783.99], 0.1, 0.08, 'triangle'), 320);
   }
 
+  private wail: { low: OscillatorNode; sweep: OscillatorNode; gain: GainNode } | null = null;
+
+  /** Siren of an ambulance; `level` falls with distance, 0 switches it off. */
+  setSiren(level: number): void {
+    if (!this.ctx || (!this.wail && level <= 0)) return;
+    const { ctx } = this;
+    if (!this.wail) {
+      const low = ctx.createOscillator();
+      const sweep = ctx.createOscillator();
+      const depth = ctx.createGain();
+      const soft = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      low.type = 'sawtooth';
+      low.frequency.value = 960;
+      sweep.type = 'triangle';
+      sweep.frequency.value = 0.42;
+      depth.gain.value = 360;
+      soft.type = 'lowpass';
+      soft.frequency.value = 2100;
+      gain.gain.value = 0;
+      sweep.connect(depth).connect(low.frequency);
+      low.connect(soft).connect(gain).connect(ctx.destination);
+      low.start();
+      sweep.start();
+      this.wail = { low, sweep, gain };
+    }
+    this.wail.gain.gain.setTargetAtTime(this.sfxEnabled ? level * 0.075 : 0, ctx.currentTime, 0.12);
+    if (level > 0) return;
+    this.wail.low.stop(ctx.currentTime + 0.8);
+    this.wail.sweep.stop(ctx.currentTime + 0.8);
+    this.wail = null;
+  }
+
   private fire: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   /** Crackle of a burning car; 0 puts it out. */
