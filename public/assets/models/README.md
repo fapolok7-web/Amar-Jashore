@@ -1,39 +1,68 @@
-# Custom 3D Car Models (`.glb` / `.gltf`)
+# Vehicle models
 
-Drop your high-poly `.glb` or `.gltf` car models into this folder (`public/assets/models/`) and register them in `manifest.json`.
-If a vehicle is not listed in `manifest.json`, **Amar Jashore** automatically falls back to its built-in procedural 3D model with **zero 404 network errors**.
+`manifest.json` says which 3D model each vehicle uses. The game loads the ready-made copy in `baked/`; if a vehicle has no usable model, it shows a simple built-in shape instead.
 
-## Supported Vehicle IDs
-- `verona_corsa_6s`
-- `verona_strale_82`
-- `verona_falco_r`
-- `sedan`
-- `easybike`
-- `bike`
-- `cng`
-- `ambulance`
-- `suv`
+## Vehicle IDs
 
-## Example `manifest.json`
+| ID | Vehicle |
+|---|---|
+| `byd_yangwang_u9` | BYD Yangwang U9 |
+| `ford_f150_raptor_r` | Ford F-150 Raptor R |
+| `byd_atto_2` | BYD Atto 2 |
+| `torino_byd` | Torino BYD Bus |
+| `mig_29` | MiG-29 Fighter Jet |
+
+The IDs come from `VEHICLES` in `src/game/vehicle.ts`. A new ID in the manifest alone does not add a vehicle. Traffic (CNG, easy bike, rickshaw and so on) does not use these files.
+
+## Manifest entry
+
 ```json
 {
   "models": {
-    "verona_corsa_6s": {
-      "url": "/assets/models/verona_corsa_6s.glb",
+    "ford_f150_raptor_r": {
+      "url": "/assets/models/ford_f150_raptor_r.glb",
       "rotationYDeg": 180,
       "scaleMultiplier": 1.0,
-      "paintMaterials": ["CarPaint", "BodyPaint"],
-      "wheelMaterials": ["Alloy", "Rim"],
-      "glassMaterials": ["Glass", "Window"],
-      "wheelNodes": ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]
+      "yOffset": 0.03,
+      "paintMaterials": ["RaptorPaaint"],
+      "paintMapBase": "#700001",
+      "glassMaterials": ["Window", "Light_glass"],
+      "wheelMaterials": ["Rim_T"],
+      "baked": "/assets/models/baked/ford_f150_raptor_r.bin"
     }
   }
 }
 ```
 
-## Notes
-- **Forward direction**: The game expects `-Z` to face forward. If your `.glb` car faces backwards (`+Z`), set `"rotationYDeg": 180`.
-- **Auto-scaling**: Every imported model is automatically scaled to match its `VehicleSpec` length and grounded with tires touching `y = 0`.
-- **Paint / Finish / Wheel Finish**: Changing Paint Colour, Gloss/Satin/Pearl finish, or Wheel Finish in the **Garage** automatically updates matching PBR materials on your `.glb` model!
-- **Quick local test**: You can also click **Import .GLB Model** directly inside the in-game **Garage** to test any `.glb`/`.gltf` file from your computer immediately.
-- **Fast loading**: `baked/*.bin` are ready-to-use copies of the models in `manifest.json`. After replacing a model file or changing its entry, run `npm run dev` and open `http://localhost:5173/scripts/bake-vehicles.html` once to write them again. **Only the baked copies are part of the built website**, so a model without a `baked` entry is not visible to players.
+| Field | Meaning |
+|---|---|
+| `url` | Original model: `.glb`, `.gltf`, `.fbx` or `.obj` |
+| `mtlUrl` | Material file for an `.obj` model |
+| `rotationYDeg` | Turns the model so it faces forward (`-Z`) |
+| `scaleMultiplier` | Extra scale on top of fitting the vehicle's length |
+| `yOffset` | Raises the model above the ground, in metres |
+| `paintMaterials` | Materials that take the paint colour chosen in the Garage |
+| `paintMapBase` | Factory colour in the paint texture that the chosen paint replaces |
+| `glassMaterials` | Window materials |
+| `wheelMaterials` | Rim materials, changed by the wheel finish |
+| `wheelNodes` | Names of the wheel nodes |
+| `wheelsByShape` | Finds wheels by tyre shape, for models whose rims share materials with the body |
+| `moving` | Parts that move on their own (landing gear, canopy): source node name to in-game name |
+| `maxTexture` | Largest texture size kept when baking |
+| `baked` | The ready-made copy |
+
+## Baking
+
+The original model files are large and are **not in git** (see `.gitignore`), so keep your own copies in this folder. Only `baked/` and `manifest.json` are part of the built website.
+
+A baked file stops being usable if the vehicle's manifest entry changes (other than `baked` and `paintMapBase`), or if its `halfLength`, `height`, cockpit steering wheel or open window changes in `vehicle.ts`. Bake again after such a change, or after replacing a model file:
+
+1. Put the original model at the path given in `url`.
+2. Run `npm run dev`.
+3. Open `http://localhost:5173/scripts/bake-vehicles.html`. Add `?id=torino_byd` to bake one vehicle.
+
+## Trying a model without editing files
+
+In the Garage, **Import .GLB Model** puts a `.glb` or `.gltf` file from your computer on the selected road vehicle until the page is reloaded.
+
+Check a model's licence before adding it, and record its source and author.
