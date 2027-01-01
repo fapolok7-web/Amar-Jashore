@@ -5,6 +5,7 @@ import { rectangle } from './geometry';
 import { keepNear, restrictInstances, StreetInstances } from './instances';
 import type { Point2D } from './projection';
 import type { RoadSpatialGrid } from './roads';
+import { tradeOf, type ShopKind, type ShopOpening } from './shops';
 
 export interface CitySign extends Point2D {
   y: number;
@@ -52,6 +53,12 @@ const CATALOG: ShopDesign[] = [
   { key: 'hotel', title: 'হোটেল প্রান্তর', subtitle: 'Hotel Prantor', color: '#344e55', cloth: 0x4a6065, layout: 'door', stock: [0xb99765, 0xbcaf83, 0x597782] },
   { key: 'marketplace', title: 'নগর শপিং কমপ্লেক্স', subtitle: 'Nagar Shopping Complex', color: '#355164', cloth: 0x4e7982, layout: 'door', stock: [0x9e7749, 0x91a784, 0xa3848c] },
 ];
+
+/** Which room lies behind each of these fronts. */
+const TRADE: Record<string, ShopKind> = {
+  cafe: 'food', produce: 'fruit', restaurant: 'food', pharmacy: 'pharmacy', clothes: 'clothes', grocery: 'grocery', electronics: 'electronics',
+  bank: 'electronics', hardware: 'hardware', furniture: 'furniture', hotel: 'lobby', marketplace: 'clothes',
+};
 
 interface AtlasQuad extends Point2D {
   y: number;
@@ -173,65 +180,6 @@ export function buildCitySigns(signs: CitySign[]) {
   };
 }
 
-function makeDisplayAtlas(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  const pitch = 128;
-  canvas.width = pitch * 4;
-  canvas.height = pitch * 4;
-  const ctx = canvas.getContext('2d')!;
-  const css = new THREE.Color();
-  for (const [index, design] of CATALOG.entries()) {
-    const x = (index % 4) * pitch;
-    const y = Math.floor(index / 4) * pitch;
-    const gradient = ctx.createLinearGradient(x + 7, y, x + 55, y + pitch);
-    gradient.addColorStop(0, '#301f17');
-    gradient.addColorStop(0.35, '#74604b');
-    gradient.addColorStop(1, '#362d28');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(x, y, pitch, pitch);
-    ctx.fillStyle = '#f5d49c';
-    ctx.fillRect(x + 18, y + 10, 21, 4);
-    ctx.fillRect(x + 89, y + 10, 20, 4);
-    if (design.layout === 'shutter') {
-      ctx.fillStyle = '#96928b';
-      ctx.fillRect(x + 4, y + 7, pitch - 8, pitch - 12);
-      for (let l = 9; l < pitch - 5; l += 5) {
-        ctx.fillStyle = '#464747';
-        ctx.fillRect(x + 3, y + l, pitch - 6, 1);
-        ctx.fillStyle = '#bab39f';
-        ctx.fillRect(x + 4, y + l + 1, pitch - 8, 1);
-      }
-      continue;
-    }
-    for (let row = 0; row < 3; row++) {
-      const shelf = y + 45 + row * 26;
-      ctx.fillStyle = '#4a3528';
-      ctx.fillRect(x + 7, shelf, 114, 4);
-      for (let i = 0; i < 8; i++) {
-        const w = 6 + (i * 13 + row * 7 + index) % 7;
-        const h = 7 + (i * 11 + index * 7 + row) % 15;
-        const u = x + 9 + i * 14;
-        ctx.fillStyle = css.set(design.stock[(i + row) % design.stock.length]).getStyle();
-        ctx.fillRect(u, shelf - h, w, h);
-        ctx.fillStyle = '#fff0c965';
-        ctx.fillRect(u + 1, shelf - h + 2, w - 2, 2);
-      }
-    }
-    const reflection = ctx.createLinearGradient(x, y, x + pitch, y + pitch);
-    reflection.addColorStop(0, '#b1d3e95a');
-    reflection.addColorStop(0.28, '#517a8a12');
-    reflection.addColorStop(0.46, '#b8cedc5a');
-    reflection.addColorStop(0.61, '#192a3b00');
-    reflection.addColorStop(1, '#131d29a8');
-    ctx.fillStyle = reflection;
-    ctx.fillRect(x, y, pitch, pitch);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
 export function buildCommercialFrontages(
   sites: CommercialSite[], roads: RoadSpatialGrid, buildings: BuildingSpatialGrid,
 ) {
@@ -239,20 +187,15 @@ export function buildCommercialFrontages(
   group.name = 'Bangladeshi shopfronts';
   const parts = new StreetInstances();
   const frontageSigns: CitySign[] = [];
-  const display: AtlasQuad[] = [];
+  const shops: ShopOpening[] = [];
   const projectionFootprints: Point2D[][] = [];
   const retailTrees: Point2D[][] = [];
   const solid = new THREE.BoxGeometry(1, 1, 1);
-  const post = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
   const matte = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
   const metal = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.49, metalness: 0.25 });
   const trim = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.90 });
   const bulb = new THREE.MeshStandardMaterial({
     color: 0xffe6b9, emissive: 0xffce8b, emissiveIntensity: 0.06, roughness: 0.35,
-  });
-  const texture = makeDisplayAtlas();
-  const glass = new THREE.MeshStandardMaterial({
-    map: texture, emissiveMap: texture, emissive: 0xd8b785, emissiveIntensity: 0.025, metalness: 0.23, roughness: 0.31,
   });
   const uniqueTypes = new Set<string>();
   let frontageCount = 0;
@@ -286,16 +229,15 @@ export function buildCommercialFrontages(
         const p = point(u + side, depth);
         parts.add(name, geometry, material, p.x, elevation, p.z, width, height, thickness, site.yaw, color, pitch);
       };
-      const panes = design.layout === 'windows' ? 3 : design.layout === 'shutter' ? 1 : 2;
+      const glazed = design.layout === 'windows' || design.layout === 'door';
+      const panes = design.layout === 'windows' ? 3 : glazed ? 2 : 1;
       const panelWidth = (w - 0.22) / panes;
       const h = roofY - 0.78;
       add('Retail fascia', matte, 0, roofY - 0.23, 0.043, w, 0.50, 0.08, bodyTint);
-      add('Street-level plinth', matte, 0, 0.17, 0.038, w, 0.31, 0.072, bodyTint);
+      if (glazed) add('Street-level plinth', matte, 0, 0.17, 0.038, w, 0.31, 0.072, bodyTint);
       for (let p = 0; p < panes; p++) {
         const side = (p - (panes - 1) / 2) * panelWidth;
-        const coord = point(u + side, 0.036);
-        display.push({ ...coord, y: (h + 0.55) * 0.5, yaw: site.yaw, width: panelWidth - 0.034, height: h - 0.13, tile });
-        if (p === 0 || design.layout !== 'shutter') {
+        if (p === 0 || glazed) {
           add('Anodised door frames', metal, side - panelWidth * 0.5, h * 0.5 + 0.26, 0.061, 0.047, h, 0.05, 0x57574e);
         }
         if (design.layout === 'door' && p === 1) {
@@ -303,6 +245,10 @@ export function buildCommercialFrontages(
         }
       }
       add('Glazing lintel', metal, 0, roofY - 0.5, 0.056, w - 0.12, 0.061, 0.048, 0x474941);
+      const base = glazed ? 0.33 : 0.04;
+      const shop: ShopOpening = { ...point(u, 0.06), y: base, yaw: site.yaw, width: w - 0.1, height: roofY - 0.52 - base,
+        kind: TRADE[design.key] ?? tradeOf(site.title, site.seed), glass: glazed, front: false };
+      shops.push(shop);
       const signPoint = point(u, 0.089);
       frontageSigns.push({ ...signPoint, y: roofY - 0.23, yaw: site.yaw, width: w * 0.89, height: 0.45,
         title: site.title ?? design.title, subtitle: site.subtitle ?? design.subtitle, color: design.color });
@@ -315,21 +261,14 @@ export function buildCommercialFrontages(
       add('Canvas and metal canopies', trim, 0, roofY - 0.53, extendedDepth * 0.52, w, 0.08, extendedDepth,
         design.cloth, design.layout === 'counter' ? 0.18 : 0.075);
       add('Warm soffit lighting', bulb, 0, roofY - 0.64, 0.37, w * 0.64, 0.04, 0.045);
-      if (design.layout === 'counter') {
-        add('Vendor worktop', matte, 0, 0.89, 0.55, Math.min(w * 0.77, 2.85), 0.10, 0.56, 0xb29d79);
-        add('Vendor counter base', trim, 0, 0.47, 0.55, Math.min(w * 0.71, 2.70), 0.77, 0.49, design.cloth);
-        for (let i = -1; i <= 1; i++) {
-          add('Counter baskets', trim, i * 0.49, 0.99, 0.57, 0.33, 0.17, 0.31, design.stock[i + 1], 0, post);
-        }
-        vendors++;
-      }
+      shop.front = true;
+      if (design.layout === 'counter') vendors++;
     }
   }
 
   const trimGroup = parts.build('Doors, awnings and vendor counters');
   const signGroup = buildCitySigns(frontageSigns);
-  const displays = atlasMeshes(display, glass, 4, 4, 'Glazed shop display bays');
-  group.add(trimGroup, signGroup.group, displays);
+  group.add(trimGroup, signGroup.group);
   let lastX = Infinity;
   let lastZ = Infinity;
   let lastQuality: GraphicsQuality | undefined;
@@ -340,14 +279,12 @@ export function buildCommercialFrontages(
     lastQuality = quality;
     const limit = quality === 'high' ? 230 : quality === 'medium' ? 170 : 102;
     restrictInstances(trimGroup, x, z, limit);
-    restrictMeshes(displays, x, z, limit);
     restrictMeshes(signGroup.group, x, z, limit + 28);
   }
   return {
-    group, frontageCount, tradeCount: uniqueTypes.size, vendors, projectionFootprints, retailTrees, updateVisibility,
+    group, shops, frontageCount, tradeCount: uniqueTypes.size, vendors, projectionFootprints, retailTrees, updateVisibility,
     setNightMode(night: boolean): void {
       signGroup.setNightMode(night);
-      glass.emissiveIntensity = night ? 0.51 : 0.025;
       bulb.emissiveIntensity = night ? 2.25 : 0.06;
     },
   };

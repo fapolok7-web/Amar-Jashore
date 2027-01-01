@@ -1,6 +1,6 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { BuildingFootprint, BuildingSpatialGrid } from '../world/buildings';
-import type { ObstacleIndex } from '../world/obstacles';
+import type { Obstacle, ObstacleIndex } from '../world/obstacles';
 import type { Point2D } from '../world/projection';
 
 function buildingCollider(rapier: typeof RAPIER, footprint: BuildingFootprint): RAPIER.ColliderDesc {
@@ -131,6 +131,19 @@ export class PhysicsWorld {
       this.world.removeCollider(collider, false);
       this.activeObstacles.delete(id);
     }
+  }
+
+  /** What gave way is no longer there, or stands again. */
+  setObstacle(item: Obstacle, standing: boolean): void {
+    this.obstacles?.remove(item);
+    if (standing) this.obstacles?.insert(item);
+    const collider = this.activeObstacles.get(item.id);
+    if (standing || !collider) {
+      this.lastObstacleX = Infinity; // look again at the next step
+      return;
+    }
+    this.world.removeCollider(collider, false);
+    this.activeObstacles.delete(item.id);
   }
 
   /** Solid moving body for a traffic vehicle; its pose and velocity are driven by TrafficManager. */

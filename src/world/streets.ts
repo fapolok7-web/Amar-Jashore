@@ -73,6 +73,28 @@ function makeLampGlow(): THREE.CanvasTexture {
   return texture;
 }
 
+/** The concrete poles that carry the wires along the streets. */
+export function buildPowerPoles(poles: readonly { x: number; z: number; yaw: number }[], obstacles: ObstacleIndex) {
+  const parts = new StreetInstances(obstacles, /pole/, /pole/);
+  const concrete = new THREE.MeshStandardMaterial({ color: 0xa9a59b, roughness: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3c4144, roughness: 0.6 });
+  const [post, bar] = [new THREE.CylinderGeometry(0.3, 0.5, 1, 8, 1, true), new THREE.BoxGeometry(1, 1, 1)];
+  for (const { x, z, yaw } of poles) {
+    parts.add('power pole', post, concrete, x, 4.4, z, 0.34, 8.8, 0.34);
+    for (const y of [7.14, 7.84, 8.54]) parts.add('wire arm', bar, steel, x + Math.sin(yaw) * 0.275, y, z + Math.cos(yaw) * 0.275, 0.12, 0.08, 0.55, yaw);
+  }
+  const group = parts.build('Power poles');
+  let [lastX, lastZ] = [Infinity, Infinity];
+  return {
+    group,
+    update(x: number, z: number): void {
+      if (Math.hypot(lastX - x, lastZ - z) < 26) return;
+      [lastX, lastZ] = [x, z];
+      restrictInstances(group, x, z, 420);
+    },
+  };
+}
+
 export function buildStreetScene(
   corridors: TrafficRoad[], roads: RoadSpatialGrid, buildings: BuildingSpatialGrid, places: WorldPlace[],
   obstacles?: ObstacleIndex, water?: WaterIndex,
@@ -80,7 +102,7 @@ export function buildStreetScene(
   const group = new THREE.Group();
   group.name = 'Jashore streetscape';
   const signals = new StreetSignals();
-  const staticParts = new StreetInstances(obstacles, /LED pole|signal pole|guardrail beam|shelter post|sign post/);
+  const staticParts = new StreetInstances(obstacles, /LED pole|signal pole|guardrail beam|shelter post|sign post/, /LED pole|signal pole|sign post/);
   const glows = new StreetInstances();
   const lensCells = new Map<string, SignalLens[]>();
   const lamps = new THREE.MeshStandardMaterial({ color: 0xe8ddbb, roughness: 0.36, emissive: 0xffbd69, emissiveIntensity: 0.14 });
@@ -310,7 +332,7 @@ export function buildStreetScene(
   let lastZ = Infinity;
   let lastQuality: GraphicsQuality | undefined;
   return {
-    group, signals, count: { junctions: controlled.length, busStops: stops.length, lamps: polePositions.length },
+    group, signals, standing: [furniture, signalLights], pools: nightGlow, count: { junctions: controlled.length, busStops: stops.length, lamps: polePositions.length },
     setNightMode(night: boolean): void {
       nightGlow.visible = night;
       lamps.emissiveIntensity = night ? 1.18 : 0.08;

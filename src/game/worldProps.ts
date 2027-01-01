@@ -11,10 +11,17 @@ import {
   applyFoliageShader, bakeImpostors, createFoliageMaterials, createImpostorMaterial, createTreeModels, grassMaps,
   impostorFrame, seeded, TREE_KINDS, TREE_SHAPE, type TreeKind,
 } from '../world/foliage';
+import type { StallPost } from '../world/hawkers';
 import type { GraphicsQuality } from '../store/save';
 import { Crowd, policeOfficer, townsperson } from './people';
 
-interface TreePoint extends Point2D { kind: TreeKind; size: number; yaw: number; tint: number }
+export interface TreePoint extends Point2D {
+  kind: TreeKind; size: number; yaw: number; tint: number;
+  /** How far it leans, in radians, and which way: bent by a car, or all the way down. */
+  lean?: { angle: number; x: number; z: number; fallen: boolean };
+  /** Its place among the detailed trees, as of which refill. */
+  slot?: number; slotOf?: number;
+}
 interface WalkPath { a: Point2D; b: Point2D; length: number; y: number }
 interface Pedestrian {
   id: number;
@@ -33,6 +40,9 @@ interface Pedestrian {
   flight?: Flight;
   /** Seconds before someone taken to hospital can turn up again somewhere else. */
   away: number;
+  /** Sells or buys at a street stall instead of walking. */
+  trade?: 'seller' | 'customer';
+  post?: StallPost;
 }
 /** A knocked-over walker: flies, bounces, lies a moment, gets up and hurries back. Position is the middle of the body. */
 interface Tumble { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; pitch: number; spin: number; down: number; up: number; waiting: boolean; carried?: boolean }
@@ -40,10 +50,25 @@ export type Casualty = Tumble;
 /** Running from a fire. */
 interface Flight { x: number; z: number; yaw: number; pace: number; turn: number; calm: number }
 const PANIC = 42;
+/** How far people jump back from a stall a car ploughs into. */
+const STARTLED = 13;
+/** People out walking near the player. */
+const WALKERS = 66;
 const CLOSE = 15;
 const SAFE = 40;
 const MIDDLE = 0.9;
+const SELLERS = 20;
+const CUSTOMERS = 44;
+/** How far from the player people stand at the stalls. */
+const TRADING = 120;
+/** Anywhere things are sold, with the places people stand at. */
+interface Trading extends Point2D { posts: readonly StallPost[] }
 interface GrassTuft { matrix: THREE.Matrix4; tint: THREE.Color }
+
+/** What is left standing of a tree that broke. */
+export const STUMP = 0.45;
+const [treeMatrix, upright, tilted] = [new THREE.Matrix4(), new THREE.Quaternion(), new THREE.Quaternion()];
+const [spot, hinge, size] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 
 const MAX_TREES = 11_000;
 const TREE_CELL = 60;
@@ -63,7 +88,8 @@ export class WorldPropsManager {
   private readonly grassRadius = { value: 34 };
   private grassX = Infinity;
   private grassZ = Infinity;
-  private readonly crowd = new Crowd(32);
+  private readonly crowd = new Crowd(WALKERS + 4 + SELLERS + CUSTOMERS);
+  private stalls: readonly Trading[] = [];
   private readonly gardens: THREE.Group;
   private readonly pedestrians: Pedestrian[] = [];
   private readonly paths = new Map<string, WalkPath[]>();
@@ -73,6 +99,9 @@ export class WorldPropsManager {
   private pedCheck = 0;
   private nextWalk = 0;
   private alarm: Point2D | null = null;
+  private alarmReach = PANIC;
+  private fright = 0;
+  private refills = 0;
   private readonly medics: number[] = [];
   /** How many are running for their lives. */
   panicked = 0;
@@ -129,7 +158,7 @@ export class WorldPropsManager {
       cell.push(tree);
       treeGrid.set(key, cell);
       points.push(tree);
-      obstacles?.addPost(point.x, point.z, TREE_SHAPE[type].trunk * tree.size, 3);
+      obstacles?.addPost(point.x, point.z, TREE_SHAPE[type].trunk * tree.size, 3, 'tree', tree);
     };
 
     for (const tree of known) plant(tree, [tree.kind], tree.size, tree.paved);
@@ -295,14 +324,55 @@ export class WorldPropsManager {
     this.gardens = garden.build('Park beds and benches');
     this.group.add(this.farTrees, this.grass, this.gardens, this.crowd.mesh);
     const skins = [0x8a5a3c, 0xa06a45, 0x75482f, 0xb27b54];
-    for (let i = 0, town = 0; i < 28; i++) {
-      const police = i % 7 === 2;
+    for (let i = 0, town = 0; i < WALKERS; i++) {
+      const police = i % (i < 28 ? 7 : 19) === 2;
       const id = this.crowd.add(police ? policeOfficer(i) : townsperson(town++));
       this.pedestrians.push({
         id, x: 0, z: 0, step: 0, police, speed: police ? 0.85 : 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: police ? 1.02 : 0.92 + (i * 7 % 10) * 0.014, away: 0,
       });
     }
     for (let i = 0; i < 2; i++) this.medics.push(this.crowd.add({ shirt: 0xf4f6f6, pants: 0x1f4f8f, skin: skins[i], uniform: true }));
+  }
+
+  /** Gives the shops and street stalls their sellers and customers. */
+  openStalls(stalls: readonly Trading[]): void {
+    this.stalls = stalls;
+    const men = [1, 0, 4, 6, 9, 3, 12];
+    for (let i = 0; i < SELLERS + CUSTOMERS; i++) {
+      const trade = i < SELLERS ? 'seller' : 'customer';
+      const id = this.crowd.add(townsperson(trade === 'seller' ? men[i % men.length] + 16 * (i % 3) : i * 3 + 2));
+      this.pedestrians.push({ id, x: 0, z: 0, step: 0, police: false, speed: 0, phase: i * 1.7, direction: 1, height: 0.93 + (i * 7 % 10) * 0.012, away: 0, trade });
+    }
+  }
+
+  /** Sends the sellers and customers to the stalls nearest the player; whoever already stands at one of them stays. */
+  private tendStalls(x: number, z: number): void {
+    const near = this.stalls.filter((stall) => Math.hypot(stall.x - x, stall.z - z) < TRADING)
+      .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    for (const trade of ['seller', 'customer'] as const) {
+      const staff = this.pedestrians.filter((p) => p.trade === trade);
+      const count = this.quality === 'high' ? staff.length : this.quality === 'medium' ? Math.ceil(staff.length * 0.8) : 7;
+      const wanted = near.flatMap((stall) => stall.posts.filter((post) => post.seller === (trade === 'seller'))).slice(0, count);
+      const open = new Set(wanted);
+      const idle: Pedestrian[] = [];
+      for (const p of staff) {
+        if (p.away > 0) { p.away -= 1.4; continue; }
+        const busy = p.tumble || p.flight;
+        if (p.post && (open.delete(p.post) || (busy && Math.hypot(p.x - x, p.z - z) < 148))) continue;
+        idle.push(p);
+      }
+      for (const p of idle) {
+        const post = open.values().next().value;
+        if (post) open.delete(post);
+        else this.crowd.hide(p.id);
+        p.post = post;
+        p.tumble = p.flight = undefined;
+        // A path that goes nowhere, so everything that can happen to a walker can happen to them too
+        p.path = post && { a: post, b: { x: post.x + 0.01, z: post.z }, length: 0.01, y: post.y };
+        p.step = 0;
+        if (post) [p.x, p.z] = [post.x, post.z];
+      }
+    }
   }
 
   /** Photographs the detailed trees for distant cards. Needs a live renderer, so it is separate from construction. */
@@ -313,9 +383,35 @@ export class WorldPropsManager {
     this.farTrees.visible = true;
   }
 
+  /** Where a tree stands, and how: `matrix` is filled in. */
+  private poseTree(tree: TreePoint, matrix: THREE.Matrix4): void {
+    upright.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, tree.yaw);
+    spot.set(tree.x, 0, tree.z);
+    if (tree.lean) {
+      const { angle, x, z, fallen } = tree.lean;
+      upright.premultiply(tilted.setFromAxisAngle(hinge.set(z, 0, -x), angle));
+      // A broken trunk turns about the top of its stump, a bent one about its foot
+      if (fallen) spot.add(hinge.set(0, STUMP, 0)).sub(hinge.applyQuaternion(upright));
+    }
+    matrix.compose(spot, upright, size.setScalar(tree.size));
+  }
+
+  /** Call after changing the `lean` of a tree close by. */
+  moveTree(tree: TreePoint): void {
+    if (tree.slotOf !== this.refills || tree.slot === undefined) {
+      this.priorX = Infinity;
+      return;
+    }
+    this.poseTree(tree, treeMatrix);
+    for (const mesh of this.nearTrees.get(tree.kind)!) {
+      mesh.setMatrixAt(tree.slot, treeMatrix);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private refillTrees(x: number, z: number, near: number, far: number): void {
     const matrix = new THREE.Matrix4();
-    const quaternion = new THREE.Quaternion();
+    this.refills++;
     const position = new THREE.Vector3();
     const scale = new THREE.Vector3();
     const tint = new THREE.Color();
@@ -335,12 +431,12 @@ export class WorldPropsManager {
           const slot = counts[tree.kind];
           position.set(tree.x, 0, tree.z);
           if ((range < near || !this.farTrees.visible) && slot < meshes[0].instanceMatrix.count) {
-            quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, tree.yaw);
-            matrix.compose(position, quaternion, scale.setScalar(tree.size));
+            this.poseTree(tree, matrix);
+            [tree.slot, tree.slotOf] = [slot, this.refills];
             for (const mesh of meshes) mesh.setMatrixAt(slot, matrix);
             meshes[1].setColorAt(slot, tint);
             counts[tree.kind]++;
-          } else if (distant < MAX_TREES) {
+          } else if (distant < MAX_TREES && !tree.lean?.fallen) {
             matrix.makeScale(1, 1, 1).scale(scale.setScalar(impostorFrame(tree.kind) * tree.size)).setPosition(position);
             this.farTrees.setMatrixAt(distant, matrix);
             this.farTrees.setColorAt(distant, tint);
@@ -452,7 +548,17 @@ export class WorldPropsManager {
 
   /** Something is burning here: whoever is near runs from it. Null once it is over. */
   setAlarm(place: Point2D | null): void {
+    if (!place && this.fright > 0) return;
     this.alarm = place && { x: place.x, z: place.z };
+    this.alarmReach = PANIC;
+  }
+
+  /** A sudden crash: those right beside it run a few steps, then come back to look. */
+  startle(place: Point2D): void {
+    if (this.alarm && this.alarmReach === PANIC) return;
+    this.alarm = { x: place.x, z: place.z };
+    this.alarmReach = STARTLED;
+    this.fright = 2.2;
   }
 
   /** The nearest person lying hurt with nobody seeing to them yet. */
@@ -483,7 +589,7 @@ export class WorldPropsManager {
   takeAway(casualty: Casualty): void {
     for (const p of this.pedestrians) {
       if (p.tumble !== casualty) continue;
-      p.tumble = p.path = undefined;
+      p.tumble = p.path = p.post = undefined;
       p.away = 40;
       this.crowd.hide(p.id);
     }
@@ -499,15 +605,16 @@ export class WorldPropsManager {
 
   private updateFlight(p: Pedestrian, f: Flight, dt: number, home: Point2D, ground: number): void {
     const { alarm } = this;
+    const safe = Math.min(SAFE, this.alarmReach - 2);
     const danger = alarm ? Math.hypot(f.x - alarm.x, f.z - alarm.z) : Infinity;
     let [dx, dz] = [home.x - f.x, home.z - f.z];
     let pace = 0;
     let arms = 0;
-    if (alarm && danger < (p.police ? CLOSE : SAFE)) {
+    if (alarm && danger < (p.police ? Math.min(CLOSE, safe) : safe)) {
       // Straight away from the flames at first, then this way and that without knowing where to go
       f.turn += dt;
       const lost = THREE.MathUtils.smoothstep(danger, CLOSE, CLOSE + 8);
-      const inward = THREE.MathUtils.smoothstep(danger, SAFE - 12, SAFE - 2) * 0.9;
+      const inward = THREE.MathUtils.smoothstep(danger, safe - 12, safe - 2) * 0.9;
       const away = Math.atan2(alarm.x - f.x, alarm.z - f.z) + (p.id % 2 ? 1 : -1) * lost * (1.15 + inward) + Math.sin(f.turn * 0.9 + p.id) * (0.3 + 0.9 * lost);
       [dx, dz] = [-Math.sin(away), -Math.cos(away)];
       pace = f.pace;
@@ -615,6 +722,7 @@ export class WorldPropsManager {
 
   update(dt: number, time: number, x: number, z: number, carSpeed = 0, altitude = 0): void {
     this.wind.value = time;
+    if (this.fright > 0 && (this.fright -= dt) <= 0) this.setAlarm(null);
     const lod = this.quality === 'high' ? 105 : this.quality === 'medium' ? 72 : 42;
     const high = altitude > 40;
     if (Math.hypot(this.priorX - x, this.priorZ - z) > (high ? 45 : 12)) {
@@ -641,18 +749,30 @@ export class WorldPropsManager {
         for (const path of this.paths.get(this.cellKey(x + ox * 84, z + oz * 84)) ?? []) choices.add(path);
       }
       const nearby = [...choices];
-      const count = this.quality === 'high' ? 28 : this.quality === 'medium' ? 17 : 8;
+      const count = this.quality === 'high' ? WALKERS : this.quality === 'medium' ? 40 : 14;
+      this.tendStalls(x, z);
       this.pedestrians.forEach((ped, i) => {
+        if (ped.trade) return;
         if (i >= count) {
           ped.path = ped.tumble = ped.flight = undefined;
           this.crowd.hide(ped.id);
           return;
         }
-        if (ped.path && Math.hypot(ped.x - x, ped.z - z) < 148) return;
+        if (ped.path && Math.hypot(ped.x - x, ped.z - z) < 125) return;
         ped.tumble = ped.flight = undefined;
         ped.away -= 1.4;
         if (ped.away > 0) return;
-        const path = nearby[this.nextWalk++ % nearby.length];
+        // Of a few places to turn up, the one nearest the player: that is where the town has to look busy
+        let path: WalkPath | undefined;
+        let nearest = Infinity;
+        for (let k = 0; k < 3 && nearby.length; k++) {
+          const way = nearby[this.nextWalk++ % nearby.length];
+          const t = 0.06 + ((i * 0.387 + this.nextWalk * 0.151) % 0.88);
+          const range = Math.hypot(way.a.x + (way.b.x - way.a.x) * t - x, way.a.z + (way.b.z - way.a.z) * t - z);
+          if (range > nearest) continue;
+          [path, nearest] = [way, range];
+          ped.step = t * way.length;
+        }
         if (!path) {
           ped.path = undefined;
           this.crowd.hide(ped.id);
@@ -660,11 +780,12 @@ export class WorldPropsManager {
         }
         ped.path = path;
         ped.direction = i % 2 ? 1 : -1;
-        ped.step = ((i * 0.387 + this.nextWalk * 0.151) % 0.85) * path.length;
       });
     }
 
     this.panicked = 0;
+    const standing: StallPost[] = [];
+    for (const { post } of this.pedestrians) if (post) standing.push(post);
     for (const p of this.pedestrians) {
       const path = p.path;
       if (!path) continue;
@@ -681,12 +802,18 @@ export class WorldPropsManager {
         this.updateTumble(p, p.tumble, dt, point, path.y);
         continue;
       }
-      if (!p.flight && this.alarm && Math.hypot(p.x - this.alarm.x, p.z - this.alarm.z) < PANIC) {
+      if (!p.flight && this.alarm && Math.hypot(p.x - this.alarm.x, p.z - this.alarm.z) < this.alarmReach) {
         p.flight = { x: p.x, z: p.z, yaw: Math.atan2(-dx * p.direction, -dz * p.direction), pace: 4.3 + (p.id * 7 % 10) * 0.16, turn: p.id, calm: 0 };
       }
       if (p.flight) {
         this.updateFlight(p, p.flight, dt, point, path.y);
         if (p.flight) continue;
+      }
+      if (p.post) {
+        [p.x, p.z] = [point.x, point.z];
+        const sway = Math.sin(time * (p.trade === 'seller' ? 3.1 : 0.9) + p.phase);
+        this.crowd.place(p.id, p.x, path.y, p.z, p.post.yaw + sway * 0.06, p.phase, 0.02, p.height, p.trade === 'seller' ? -0.62 + sway * 0.16 : -0.34 + sway * 0.08);
+        continue;
       }
       if (this.roads.blocksPlacement(point, 0.34, false) || this.buildings.blocksPlacement(point, 0.34)) {
         p.path = undefined;
@@ -700,6 +827,16 @@ export class WorldPropsManager {
       const dodge = gap < 3.2 && carSpeed < 3 ? (3.2 - gap) / (gap || 1) : 0;
       p.x = point.x + awayX * dodge;
       p.z = point.z + awayZ * dodge;
+      // Round those standing at a stall
+      for (const post of standing) {
+        const ox = point.x - post.x;
+        const oz = point.z - post.z;
+        if (ox > 0.75 || ox < -0.75 || oz > 0.75 || oz < -0.75) continue;
+        const room = Math.hypot(ox, oz);
+        if (room > 0.75 || room < 0.01) continue;
+        p.x += ox / room * (0.75 - room);
+        p.z += oz / room * (0.75 - room);
+      }
       p.phase += dt * p.speed * 4.4;
       this.crowd.place(p.id, p.x, path.y, p.z, Math.atan2(-dx * p.direction, -dz * p.direction), p.phase, 0.5, p.height);
     }

@@ -37,10 +37,12 @@ export function shutters(kit: LandmarkKit, face: Face, u0: number, u1: number, o
   const { top = 2.6, pier = 0xb7b0a2, colors = SHUTTERS, open = -1 } = options;
   const count = Math.max(1, Math.round((u1 - u0) / (options.bay ?? 2.8)));
   const bay = (u1 - u0) / count;
+  // More than half of them are open for business
+  const own = Math.floor(Math.abs(face.ox * 1.3 + face.oz * 2.1));
   for (let i = 0; i < count; i++) {
     const [a, b] = [u0 + i * bay + 0.16, u0 + (i + 1) * bay - 0.16];
     const color = colors[i % colors.length];
-    if (i === open) kit.pane(face, a, b, 0.15, top, 0.03, 0x17191a, 'plaster');
+    if (i === open || (own + i * 5) % 8 < 5) kit.pane(face, a, b, 0.15, top, 0.03, 0x17191a, 'plaster');
     else {
       kit.pane(face, a, b, 0.15, top, 0.03, color, 'plaster');
       for (let y = 0.4; y < top; y += 0.36) kit.pane(face, a, b, y, y + 0.05, 0.045, new THREE.Color(color).multiplyScalar(0.6).getHex(), 'plaster');
@@ -248,12 +250,10 @@ function clothesMarket(kit: LandmarkKit): void {
 
 /** Concrete poles with their tangle of wires, at the pavement's edge; `u` counts from the wall's far end. */
 export function powerLine(kit: LandmarkKit, face: Face, us: number[], d: number, standing = us.map(() => true)): void {
-  const pole = new THREE.CylinderGeometry(0.1, 0.17, 8.8, 8, 1, true);
   for (const [i, u] of us.entries()) {
     if (!standing[i]) continue;
     const p = kit.point(face, u, d);
-    kit.geometry(pole, new THREE.Matrix4().makeTranslation(p.x, 4.4, p.z), 0xa9a59b);
-    for (const y of [7.1, 7.8, 8.5]) kit.box(face, u - 0.06, u + 0.06, y, y + 0.08, d, d + 0.55, 0x3c4144);
+    kit.poles.push({ x: p.x, z: p.z, yaw: Math.atan2(face.nx, face.nz) });
   }
   for (let i = 1; i < us.length; i++) {
     const [from, to] = [us[i - 1], us[i]];

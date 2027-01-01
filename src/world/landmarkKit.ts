@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tradeOf, type ShopOpening } from './shops';
 import type { Point2D } from './projection';
 
 /** What a surface is made of; each becomes one draw call per landmark. */
@@ -192,6 +193,12 @@ export class LandmarkKit {
   private readonly surfaces = new Map<Finish, Surface>();
   private readonly signs = { positions: [] as number[], normals: [] as number[], uv: [] as number[], index: [] as number[] };
   private tone = new THREE.Color();
+  /** Power poles: they are drawn on their own, since a car can knock them over. */
+  readonly poles: { x: number; z: number; yaw: number }[] = [];
+
+  /** Ground-floor openings left dark: somebody trades there. */
+  private readonly openings: { face: Face; u0: number; u1: number; y0: number; y1: number }[] = [];
+  private readonly titles: { face: Face; u0: number; u1: number; y: number; title: string }[] = [];
 
   constructor(readonly outline: readonly Point2D[], private readonly atlas: SignAtlas) {
     this.faces = LandmarkKit.facesOf(outline);
@@ -247,6 +254,8 @@ export class LandmarkKit {
 
   /** A flat pane on a wall. */
   pane(face: Face, u0: number, u1: number, y0: number, y1: number, d: number, color: number, finish: Finish = 'glass'): void {
+    const dark = (color >> 16) < 0x22 && ((color >> 8) & 255) < 0x22 && (color & 255) < 0x22;
+    if (dark && finish === 'plaster' && d > 0 && d < 0.04 && y0 < 0.4 && y1 > 2 && y1 < 3.3 && u1 - u0 > 1.3) this.openings.push({ face, u0, u1, y0, y1 });
     this.quad([this.at(face, u0, y0, d), this.at(face, u1, y0, d), this.at(face, u1, y1, d), this.at(face, u0, y1, d)], color, finish);
   }
 
@@ -340,12 +349,28 @@ export class LandmarkKit {
   }
 
   sign(face: Face, u0: number, u1: number, y0: number, y1: number, d: number, style: SignStyle, lean = 0): void {
+    if (style.title) this.titles.push({ face, u0, u1, y: y0, title: style.title });
     const [left, bottom, right, top] = this.atlas.draw(style, (u1 - u0) / (y1 - y0));
     const base = this.signs.positions.length / 3;
     this.signs.positions.push(...this.at(face, u0, y0, d), ...this.at(face, u1, y0, d), ...this.at(face, u1, y1, d + lean), ...this.at(face, u0, y1, d + lean));
     for (let i = 0; i < 4; i++) this.signs.normals.push(face.nx, 0, face.nz);
     this.signs.uv.push(left, bottom, right, bottom, right, top, left, top);
     this.signs.index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  /** The shops of this house, each selling what the board above it says. */
+  shops(): ShopOpening[] {
+    return this.openings.flatMap(({ face, u0, u1, y0, y1 }) => {
+      const count = Math.max(1, Math.round((u1 - u0) / 2.9));
+      const width = (u1 - u0) / count;
+      return Array.from({ length: count }, (_, i): ShopOpening => {
+        const u = u0 + (i + 0.5) * width;
+        const board = this.titles.find((sign) => sign.face.index === face.index && u > sign.u0 - 0.6 && u < sign.u1 + 0.6 && sign.y > 1.9 && sign.y < 5.5);
+        const middle = this.point(face, u, 0.045);
+        return { ...middle, y: y0, yaw: Math.atan2(face.nx, face.nz), width: width - (count > 1 ? 0.14 : 0), height: y1 - y0,
+          kind: tradeOf(board?.title, Math.abs(middle.x * 0.37 + middle.z * 0.53)), glass: false, front: true };
+      });
+    });
   }
 
   build(materials: Record<Finish, THREE.Material>): THREE.Mesh[] {

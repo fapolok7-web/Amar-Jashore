@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { RoadSpatialGrid } from '../src/world/roads';
 import { BuildingSpatialGrid } from '../src/world/buildings';
 import { ObstacleIndex } from '../src/world/obstacles';
+import { NearbyModels, StreetInstances } from '../src/world/instances';
+import { Shape } from '../src/world/hawkers';
+import { Breakage } from '../src/game/breakage';
+import type { TreePoint, WorldPropsManager } from '../src/game/worldProps';
 import { PhysicsWorld, FIXED_STEP } from '../src/game/physics';
 import { getVehicleSpec, steeringBoost, PlayerVehicle, VEHICLES, type VehicleSpec } from '../src/game/vehicle';
 
@@ -274,5 +278,53 @@ for (const hz of [30, 60, 144]) {
   distances.push(Math.abs(car.getPosition().z));
 }
 assert(Math.max(...distances) - Math.min(...distances) < 0.5, `Frame rate changes the physics: ${distances.map((d) => d.toFixed(2)).join(' / ')}`);
+// Lamp posts, trees and stalls give way to a fast car, hold a slow one, and stand again for the next drive
+{
+  const { world, car } = await makeCar(getVehicleSpec('byd_atto_2'));
+  const material = new THREE.MeshLambertMaterial();
+  const stalls = new NearbyModels('stalls', material);
+  const shape = new Shape().box(1.6, 0.8, 0.8, 0, 0.4, 0, 0xffffff).ball(0.1, 0, 0.9, 0, 0xffffff).build();
+  stalls.define('stall', shape, shape);
+  const whole = [stalls.add('stall', 60, 0, -60, 0)];
+  const posts = new StreetInstances(obstacles, /post/, /post/);
+  posts.add('post', new THREE.CylinderGeometry(0.5, 0.5, 1), material, 80, 2.5, -60, 0.15, 5, 0.15);
+  const tree = (x: number, kind: TreePoint['kind'], radius: number): TreePoint => {
+    const item: TreePoint = { x, z: -60, kind, size: 1, yaw: 1, tint: 0xffffff };
+    obstacles.addPost(x, -60, radius, 3, 'tree', item);
+    return item;
+  };
+  const [thin, thick] = [tree(100, 'debdaru', 0.16), tree(120, 'rain', 0.36)];
+  obstacles.addBox(60, -60, 1.6, 0.8, 0, 1.2, 'stall', whole);
+  const smashed: string[] = [];
+  const breakage = new Breakage({
+    player: car, physics: world, obstacles, standing: [posts.build('posts')], pools: new THREE.Group(), stalls, goods: new NearbyModels('goods', material),
+    props: { moveTree: noop, startle: noop, onLanding: noop } as unknown as WorldPropsManager, ground: () => 0, onSmash: (what) => smashed.push(what),
+  });
+  /** How far past the thing the car is after driving at it. */
+  const ram = (x: number, speed: number): number => {
+    car.resetAt(x, -40, 0);
+    car.body.setLinvel({ x: 0, y: 0, z: -speed }, true);
+    for (let i = 0; i < 200; i++) {
+      car.updateControl(input(speed > 5 ? 0.4 : 0.15), FIXED_STEP, 1);
+      if (speed <= 5) car.body.setLinvel({ x: 0, y: 0, z: -Math.min(3, Math.hypot(car.body.linvel().z)) }, true);
+      breakage.meet(FIXED_STEP);
+      world.step(FIXED_STEP);
+      car.resolveStep();
+      breakage.update(FIXED_STEP, x, -60);
+    }
+    return -60 - car.getPosition().z;
+  };
+  for (const [x, what] of [[60, 'stall'], [80, 'post'], [100, 'tree']] as const) {
+    assert(ram(x, 3) < 0, `a slow car stops at a ${what}`);
+    smashed.length = 0;
+    assert(ram(x, 16) > 3 && smashed.includes(what), `a fast car breaks a ${what}`);
+  }
+  assert(thin.lean?.fallen && whole[0].gone);
+  assert(ram(120, 11) < 0 && thick.lean && !thick.lean.fallen && thick.lean.angle > 0.05, 'a thick tree holds and bends');
+  assert(ram(120, 28) > 0 && thick.lean.fallen !== false, 'a thick tree breaks under a hard blow');
+  breakage.mendAll();
+  assert(!thin.lean && !thick.lean && !whole[0].gone);
+  assert(ram(100, 3) < 0, 'what was broken stands again');
+}
 console.table(table);
 console.log('Distance after 3 s at 30/60/144 Hz:', distances.map((d) => `${d.toFixed(2)} m`).join(', '));

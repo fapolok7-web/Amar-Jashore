@@ -485,7 +485,7 @@ const LOOK = 13;
 /** Beyond this many metres from the player nobody can make out a face. */
 const CLOSE = 32;
 /** The same for the people of the character pack. */
-const DETAILED = 75;
+const DETAILED = 55;
 
 /** Everyone drawn at one level of detail. */
 class Layer {

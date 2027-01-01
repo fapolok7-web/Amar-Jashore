@@ -464,6 +464,28 @@ export class AudioEngine {
     this.play('shout', out, now + 0.06, 0.5);
   }
 
+  /** Something by the road gives way. */
+  playSmash(what: 'post' | 'tree' | 'stall', force: number): void {
+    const out = this.hitBus();
+    if (!out) return;
+    const now = this.ctx!.currentTime;
+    const loud = Math.min(1, 0.45 + force * 0.5);
+    if (what === 'post') {
+      this.play('metal', out, now, 0.8 * loud, 1.35);
+      this.play('metal', out, now + 0.75, 0.6 * loud, 0.9); // and comes down
+      this.play('glass', out, now + 0.8, 0.5 * loud);
+    } else if (what === 'tree') {
+      this.burst(out, now, 'bandpass', 900, 260, 0.8 * loud, 0.16);
+      this.burst(out, now + 0.1, 'highpass', 2600, 5200, 0.22 * loud, 1.1, 0.2); // leaves
+      this.play('thud', out, now, 0.7 * loud, 0.7);
+    } else {
+      this.burst(out, now, 'bandpass', 1500, 380, 0.8 * loud, 0.2);
+      this.play('crunch', out, now, 0.7 * loud, 1.2);
+      this.play('glass', out, now + 0.05, 0.5 * loud);
+      for (const wait of [0.3, 0.45, 0.66, 0.9]) this.play('thud', out, now + wait, 0.3 * loud, 1.5 + wait);
+    }
+  }
+
   playLanding(force: number): void {
     if (force < 1.5) return;
     const out = this.hitBus();

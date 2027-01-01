@@ -115,12 +115,14 @@ function findPlots(
   const mapped = new Map<string, OsmPublicSpace>();
   for (const site of parks) mapped.set(site.id, { ...site, kind: 'park' });
   for (const site of publicSpaces) mapped.set(site.id, site);
+  let grounds = 0;
   for (const site of mapped.values()) {
     if (/circle|technology/i.test(site.name ?? '')) continue;
     const outline = site.coords.map(([lat, lon]) => projection.project(lat, lon));
     if (Math.abs(polygonArea(outline)) < 145) continue;
     const { minX, minZ, maxX, maxZ } = plotBounds(outline);
-    const isSport = site.kind === 'playground' || site.kind === 'pitch';
+    const isSport = site.kind === 'playground' || site.kind === 'pitch' || /maydan/i.test(site.name ?? '');
+    const cricket = site.sport === 'cricket' || (isSport && !site.sport && ++grounds % 3 === 2);
     let heading = 0;
     let longest = 0;
     for (let i = 1; i < outline.length; i++) {
@@ -132,7 +134,7 @@ function findPlots(
       longest = length;
     }
     const layouts: [number, number, PublicPlot['usage']][] = isSport
-      ? site.sport === 'cricket' ? [[28, 32, 'cricket'], [14, 24, 'cricket'], [13, 14, 'play']]
+      ? cricket ? [[28, 32, 'cricket'], [14, 24, 'cricket'], [13, 14, 'play']]
         : site.sport === 'tennis' || site.sport === 'multi'
           ? [[15, 27, 'court'], [10, 19, 'court'], [10, 13, 'play']]
           : [[29, 47, 'football'], [20, 32, 'football'], [13, 21, 'court'], [10, 14, 'play'], [7, 9, 'play']]
@@ -203,7 +205,7 @@ export function buildPublicSpaces(
   const group = new THREE.Group();
   group.name = 'Parks, grounds and neighborhood plazas';
   const plots = findPlots(parks, publicSpaces, waterways, infrastructure, corridors, projection, roads, buildings);
-  const parts = new StreetInstances(obstacles, /lamp columns|bench|planter rims|goals|Fountain basin|net uprights|Swing frame/i);
+  const parts = new StreetInstances(obstacles, /lamp columns|bench|planter rims|goals|Fountain basin|net uprights|Swing frame/i, /lamp columns/i);
   const lights = new StreetInstances();
   const surface = new THREE.MeshStandardMaterial({ color: 0xffffff, map: createGroundTile(), roughness: 0.93 });
   const concrete = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
@@ -320,7 +322,7 @@ export function buildPublicSpaces(
   let lastZ = Infinity;
   let lastQuality: GraphicsQuality | undefined;
   return {
-    group, plots,
+    group, plots, standing: models,
     setNightMode(night: boolean): void {
       illumination.visible = night;
       lamp.emissiveIntensity = night ? 1.68 : 0.06;

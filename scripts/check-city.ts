@@ -28,6 +28,10 @@ import { moniharExtras } from '../src/world/monihar';
 import { newMarketRoadExtras } from '../src/world/newMarketRoad';
 import { railRoadExtras } from '../src/world/railRoad';
 import { daratanaExtras } from '../src/world/daratana';
+import { pointInPolygon } from '../src/world/geometry';
+import { placeHawkers } from '../src/world/hawkers';
+import { shopCustomers } from '../src/world/shops';
+import { ObstacleIndex } from '../src/world/obstacles';
 import { mujibRoadWalls } from '../src/world/mujibRoad';
 import { LandmarkLayer, LANDMARKS, NEW_TERMINAL } from '../src/world/landmarks';
 
@@ -116,6 +120,25 @@ for (const projection of city.commercial.projectionFootprints) {
 const plants = new WorldPropsManager(parks, trafficRoads, projection, city.colliderGrid, roadGrid,
   [...publicSpaces.plots.map((p) => p.outline), ...city.commercial.retailTrees]);
 assert(plants.treeCount > 1000);
+// Street sellers and shoppers keep off the carriageway and out of the houses
+{
+  const began = performance.now();
+  const daratana = projection.project(23.1667, 89.2095);
+  const solid = new ObstacleIndex(roadGrid);
+  const stalls = placeHawkers(trafficRoads, { roads: roadGrid, buildings: city.colliderGrid, obstacles: solid, places, daratana, closed: () => false });
+  const inCore = stalls.filter((stall) => Math.hypot(stall.x - daratana.x, stall.z - daratana.z) < 150).length;
+  assert(inCore > 100 && stalls.length > inCore * 3, 'most hawkers stand around Daratana, the others all over town');
+  // None on the island between the two halves of the road from Daratana to the Collectorate
+  const [one, two] = [1070506869, 1070506871].map((id) => trafficRoads.find((road) => road.id === id)!.points);
+  const ring = [...one, ...two.slice(1, -1).map((p) => ({ ...p })).sort((a, b) => a.x - b.x === 0 ? 0 : one[0].x < one[one.length - 1].x ? b.x - a.x : a.x - b.x)];
+  assert(!stalls.some((stall) => pointInPolygon(stall, ring)), 'no hawkers in the middle of the road to the Collectorate');
+  const fronts = shopCustomers(city.shops, roadGrid, city.colliderGrid, solid);
+  for (const spot of [...stalls, ...stalls.flatMap((stall) => stall.posts), ...fronts.flatMap((shop) => shop.posts)]) {
+    assert(!roadGrid.isOnRoad(spot.x, spot.z, 0.15), 'nobody trades on the carriageway');
+    assert(!city.colliderGrid.blocksPlacement(spot, 0.1), 'nobody trades inside a wall');
+  }
+  console.log(`trade: ${stalls.length} stalls, ${inCore} at Daratana, ${city.shops.length} shops, ${Math.round(performance.now() - began)} ms`);
+}
 const navigation = new RoadNavigation(allRoads, projection);
 const downtown = projection.project(23.167, 89.209);
 const locations = ['New Market', 'Airport Terminal', 'University of Science', 'Junction Railway', 'General Hospital', 'Jashore Zilla School', 'M M) College'];

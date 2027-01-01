@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { ShopOpening } from './shops';
 import type { Point2D } from './projection';
 import type { GraphicsQuality } from '../store/save';
 import { rectangle } from './geometry';
@@ -506,6 +507,8 @@ export class LandmarkLayer {
   private readonly atlas = new SignAtlas();
   private readonly night = { value: 0 };
   private readonly materials = landmarkMaterials(this.night);
+  readonly shops: ShopOpening[] = [];
+  readonly poles: LandmarkKit['poles'] = [];
   private items: LandmarkItem[] = [];
   private joined = true;
 
@@ -516,6 +519,8 @@ export class LandmarkLayer {
   add(landmark: Landmark, outline: readonly Point2D[]): void {
     const kit = new LandmarkKit(outline, this.atlas);
     landmark.build(kit);
+    this.shops.push(...kit.shops());
+    this.poles.push(...kit.poles);
     // Weathered concrete on top, not fresh paint
     if (landmark.roof) kit.slab(outline, landmark.roof, landmark.roof, ROOF, 'plaster', false);
     const near = kit.build(this.materials);

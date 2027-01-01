@@ -495,7 +495,7 @@ export function buildBuildingMesh(
     landmarks.updateVisibility(x, z, quality);
   }
 
-  return { group, buildingCount: colliderGrid.footprints.length, adjusted, rejected, colliderGrid, commercial, updateVisibility,
+  return { group, buildingCount: colliderGrid.footprints.length, adjusted, rejected, colliderGrid, commercial, shops: [...landmarks.shops, ...commercial.shops], poles: landmarks.poles, updateVisibility,
     setNightMode(isNight: boolean): void {
       material.map = isNight ? night : day;
       nightFactor.value = isNight ? 1 : 0;

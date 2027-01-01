@@ -5,7 +5,7 @@ import { buildEnvironmentGroup } from './world/environment';
 import { buildRoadMeshes, findBoulevardSpawn } from './world/roads';
 import { buildBuildingMesh } from './world/buildings';
 import { buildInfrastructure } from './world/infrastructure';
-import { buildStreetScene } from './world/streets';
+import { buildPowerPoles, buildStreetScene } from './world/streets';
 import { buildPublicSpaces } from './world/publicSpaces';
 import { buildFarms } from './world/farms';
 import { daratanaPaving, daratanaTrees } from './world/daratana';
@@ -29,6 +29,10 @@ import { PlaceMarkersManager, projectPlaces, type WorldPlace } from './world/pla
 import { PhysicsWorld } from './game/physics';
 import { pointInPolygon } from './world/geometry';
 import { ObstacleIndex } from './world/obstacles';
+import { Breakage } from './game/breakage';
+import { SportsGrounds } from './game/sports';
+import { buildHawkers, placeHawkers } from './world/hawkers';
+import { shopCustomers, ShopLayer, shopSteps } from './world/shops';
 import { WaterIndex } from './world/waterIndex';
 import { PlayerVehicle, VEHICLES, getVehicleSpec, type ImpactSpot } from './game/vehicle';
 import { glbVehicles } from './game/glbVehicleLoader';
@@ -334,7 +338,7 @@ async function bootstrap() {
     Promise.all([document.fonts.load('800 40px Anek', 'Jashore'), document.fonts.load('800 40px Anek', 'যশোর')]).catch(() => null),
     new Promise((resolve) => setTimeout(resolve, 3000)),
   ]);
-  const { group: buildingsGroup, colliderGrid, commercial, setNightMode: setBuildingsNightMode, updateVisibility: updateBuildingLod } = buildBuildingMesh(
+  const { group: buildingsGroup, colliderGrid, commercial, shops: openings, poles, setNightMode: setBuildingsNightMode, updateVisibility: updateBuildingLod } = buildBuildingMesh(
     data.buildings,
     projection,
     roadGrid,
@@ -347,6 +351,8 @@ async function bootstrap() {
   scene.add(railways.group);
   const streets = buildStreetScene(trafficRoads, roadGrid, colliderGrid, places, obstacles, water);
   scene.add(streets.group);
+  const powerPoles = buildPowerPoles(poles, obstacles);
+  scene.add(powerPoles.group);
   const publicSpaces = buildPublicSpaces(data.parks, data.publicSpaces ?? [], data.waterways, data.infrastructure ?? [],
     trafficRoads, projection, roadGrid, colliderGrid, obstacles);
   scene.add(publicSpaces.group);
@@ -378,6 +384,10 @@ async function bootstrap() {
   const routeLine = new RouteLine3D();
   scene.add(routeLine.line);
 
+  const shopLayer = new ShopLayer(openings, renderer, roadGrid);
+  scene.add(shopLayer.group);
+  shopLayer.update(0, 0, 0, graphics);
+
   // The driver starts on the city's shaders now and builds them beside the work below
   updateBuildingLod(0, 0, graphics);
   void postFx.compile(scene, followCam.camera).built;
@@ -386,9 +396,11 @@ async function bootstrap() {
   intro.progress(0.84);
   await Promise.all([cars, people]);
   if (clothMask.image) renderer.initTexture(clothMask);
+  const fillShops = shopLayer.invite(renderer);
   if (!carShaders) lineUpCars();
   const physics = await PhysicsWorld.create(colliderGrid, ground, obstacles);
-  const spawnOrigin = nav.findNearestRoadPoint(0, 0);
+  const daratana = projection.project(23.1667, 89.2095);
+  const spawnOrigin = nav.findNearestRoadPoint(daratana.x, daratana.z);
   const player = new PlayerVehicle(
     physics,
     roadGrid,
@@ -424,6 +436,8 @@ async function bootstrap() {
   scene.add(traffic.group);
 
   const bare = daratanaPaving(projection);
+  const atShops = shopSteps(openings);
+  const pitches = publicSpaces.plots.filter(({ usage }) => usage === 'football' || usage === 'cricket' || usage === 'court');
   const jailRoadBare = jailRoadPaving(projection);
   const jailRoadEastBare = jailRoadEastPaving(projection);
   const palbariRoadBare = palbariRoadPaving(projection);
@@ -444,7 +458,7 @@ async function bootstrap() {
     obstacles,
     water,
     data.waterways.filter((way) => way.isArea).map((way) => way.coords.map(([lat, lon]) => projection.project(lat, lon))),
-    (x, z) => onRunway(runway, x, z, 1) || aprons.some((apron) => pointInPolygon({ x, z }, apron)) || farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || rnRoadBare(x, z) || moniharBare(x, z) || railRoadBare(x, z) || newMarketBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
+    (x, z) => onRunway(runway, x, z, 1) || aprons.some((apron) => pointInPolygon({ x, z }, apron)) || farms.contains(x, z) || pitches.some((plot) => pointInPolygon({ x, z }, plot.outline)) || bare(x, z) || atShops(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || rnRoadBare(x, z) || moniharBare(x, z) || railRoadBare(x, z) || newMarketBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
     [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection), ...chanchraRoadTrees(projection), ...rnRoadTrees(projection), ...moniharTrees(projection), ...railRoadTrees(projection), ...newMarketRoadTrees(projection)],
   );
   worldProps.bake(renderer);
@@ -454,8 +468,26 @@ async function bootstrap() {
     (x, z) => traffic.nearestRoad(x, z), (x, z) => roadGrid.isOnRoad(x, z), physics);
   scene.add(ambulance.group);
 
+  // After the trees, lamps and poles, so every stall finds a clear piece of pavement
+  const stalls = placeHawkers(trafficRoads.filter((road) => !AIRPORT_ROADS.includes(road.id)), {
+    roads: roadGrid, buildings: colliderGrid, obstacles, places, daratana,
+    closed: (x, z) => water.contains(x, z, 1.5) || shops.some((shop) => onPlot(shop, x, z, 3)) || drill.contains(x, z) || onRunway(runway, x, z, 1),
+  });
+  const hawkers = buildHawkers(stalls, obstacles);
+  scene.add(hawkers.group);
+  worldProps.openStalls([...stalls, ...shopCustomers(openings, roadGrid, colliderGrid, obstacles)]);
+
   const divider = buildChanchraDivider(projection, obstacles, worldProps.treeModels.coconut, worldProps.foliage);
   scene.add(divider.group);
+
+  const sports = new SportsGrounds(publicSpaces.plots, (x, z) => roadGrid.surfaceHeight(x, z));
+  scene.add(sports.group);
+  const breakage = new Breakage({
+    player, physics, obstacles, props: worldProps, standing: [...streets.standing, publicSpaces.standing, powerPoles.group], pools: streets.pools,
+    stalls: hawkers.layer, goods: shopLayer.goods, ground: (x, z) => roadGrid.surfaceHeight(x, z),
+    onSmash: (what, force) => audio.playSmash(what, force),
+  });
+  scene.add(breakage.group);
 
   const missions = await loadMissions(places);
   const roadAccess = new Map(places.map((place) => {
@@ -649,13 +681,9 @@ async function bootstrap() {
     save.hasStarted = true;
     writeSave(save);
 
-    const boulevard = mission.config.type === 'freeride'
-      ? findBoulevardSpawn(trafficRoads, mission.startPlace)
-      : null;
-    const startPt = boulevard?.point ?? nav.findNearestRoadPoint(
-      mission.startPlace.x,
-      mission.startPlace.z,
-    );
+    // Every drive sets out from Daratana
+    const boulevard = findBoulevardSpawn(trafficRoads, daratana);
+    const startPt = boulevard?.point ?? spawnOrigin;
     let spawnHeading = boulevard?.heading ?? roadGrid.launchHeading(startPt, -Math.PI * 0.75);
     if (mission.waypoints.length > 0) {
       const wp = mission.waypoints[0];
@@ -664,6 +692,7 @@ async function bootstrap() {
     }
 
     player.resetAt(startPt.x, startPt.z, spawnHeading);
+    breakage.mendAll();
     damage.repair();
     ambulance.reset();
     traffic.reset();
@@ -904,6 +933,8 @@ async function bootstrap() {
     setBuildingsNightMode(isNight);
     streets.setNightMode(isNightOrRain);
     divider.setNightMode(isNightOrRain);
+    hawkers.setNightMode(isNightOrRain);
+    shopLayer.setNightMode(isNightOrRain);
     farms.setNightMode(isNight);
     workshops.setNightMode(isNightOrRain);
     damage.setNightMode(isNight);
@@ -947,6 +978,7 @@ async function bootstrap() {
       place.add(player.mesh, everyCar);
       return postFx.compile(place, camera);
     });
+    fillShops();
     // Trees, grass, shadows and landmark walls only join the scene close by: visit the station, the Collectorate, the start
     const stops = [{ x: -648, z: 1700 }, { x: -720, z: 330 }, spawnOrigin];
     const visit = (x: number, z: number) => {
@@ -954,6 +986,9 @@ async function bootstrap() {
       worldProps.update(0, 0, x, z);
       updateBuildingLod(x, z, quality);
       publicSpaces.update(x, z, quality, 0);
+      shopLayer.update(x, z, 0, quality);
+      hawkers.update(x, z, quality);
+      powerPoles.update(x, z);
       view.position.set(x - 9, 5, z - 13);
       view.lookAt(x, 1, z);
       lighting.follow(x, z, view.position, 0);
@@ -1084,7 +1119,7 @@ async function bootstrap() {
   // Dev-only handle for automated checks (stripped from production builds)
   if (import.meta.env.DEV) {
     Object.assign(window, { __game: {
-      player, physics, followCam, renderer, scene, traffic, ambulance, worldProps, roadGrid, colliderGrid, nav, data, projection,
+      player, physics, followCam, renderer, scene, traffic, ambulance, worldProps, openings, breakage, sports, obstacles, roadGrid, colliderGrid, nav, data, projection,
       missions, places, farms, garrison, drill, damage, shops, startMission, applySettings, postFx, lighting, glbVehicles, getVehicleSpec, getSave: () => save,
     } });
   }
@@ -1171,7 +1206,10 @@ async function bootstrap() {
       const input = { throttle, steer, brake, pitch };
       const alpha = physics.advance(
         dt,
-        (step) => player.updateControl(input, step, save.settings.sensitivity),
+        (step) => {
+          player.updateControl(input, step, save.settings.sensitivity);
+          breakage.meet(step);
+        },
         () => {
           const impact = player.resolveStep();
           if (impact <= maxImpact) return;
@@ -1231,7 +1269,8 @@ async function bootstrap() {
       setCrowdView(followCam.camera);
       streets.update(pos.x, pos.z, totalTime, save.settings.graphics);
       traffic.update(dt, pos.x, pos.z, player.heading);
-      const knocked = low && worldProps.strike(pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity());
+      const body = [pos.x, pos.z, pos.heading, player.spec.halfWidth, player.spec.halfLength, player.getVelocity()] as const;
+      const knocked = low && Math.max(worldProps.strike(...body), sports.strike(...body));
       if (knocked) audio.playPersonHit(knocked);
       const burning = damage.health <= 15 && !flying;
       worldProps.setAlarm(burning ? pos : null);
@@ -1241,6 +1280,11 @@ async function bootstrap() {
       ] : []);
       traffic.emergency = ambulance.presence;
       audio.setSiren(altitude < 60 ? ambulance.siren(pos.x, pos.z) : 0);
+      shopLayer.update(pos.x, pos.z, totalTime, save.settings.graphics);
+      hawkers.update(pos.x, pos.z, save.settings.graphics);
+      powerPoles.update(pos.x, pos.z);
+      breakage.update(dt, pos.x, pos.z);
+      sports.update(dt, pos.x, pos.z, save.settings.graphics);
       worldProps.update(dt, totalTime, pos.x, pos.z, player.getSpeedKmh() / 3.6, altitude);
       livingWorld.update(totalTime, pos.x, pos.z);
       garrison.update(totalTime, pos.x, pos.z);

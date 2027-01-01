@@ -1758,6 +1758,14 @@ export class PlayerVehicle {
     return this.spec.halfLength > 4.5 ? 11 : this.spec.halfLength > 2.7 ? 2.8 : 1.9;
   }
 
+  /** Loses speed breaking through something; `resolveStep` sees it as a blow like any other. */
+  slowBy(speed: number): void {
+    const vel = this.body.linvel();
+    const now = Math.hypot(vel.x, vel.z) || 1;
+    const keep = Math.max(0, 1 - speed / now);
+    this.body.setLinvel({ x: vel.x * keep, y: vel.y, z: vel.z * keep }, true);
+  }
+
   /** What was struck gave way, so part of the speed lost against it is kept after all. */
   carryOn(dirX: number, dirZ: number, speed: number): void {
     const vel = this.body.linvel();
