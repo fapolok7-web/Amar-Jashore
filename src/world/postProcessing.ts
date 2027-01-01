@@ -262,7 +262,24 @@ export class PostProcessingPipeline {
   compile(scene: THREE.Scene, camera: THREE.Camera): { shaders: Map<THREE.Material, number>; built: Promise<unknown> } {
     // Shaders differ between drawing to the screen and to the effects buffer
     this.renderer.setRenderTarget(this.enabled ? this.sceneTarget : null);
-    const built = this.renderer.compileAsync(scene, camera).then(() => {
+    // The renderer works out a shader's whole recipe for every object; thousands share a material and the same kind of shape
+    const shapes = new Map<THREE.BufferGeometry, string>();
+    const kinds = new Map<string, THREE.Object3D>();
+    scene.traverse((object) => {
+      const { material, geometry } = object as THREE.InstancedMesh;
+      if (!material) return;
+      let shape = geometry && shapes.get(geometry);
+      if (shape === undefined) {
+        shape = geometry ? Object.entries(geometry.attributes).map(([name, { itemSize }]) => name + itemSize).join() + Object.keys(geometry.morphAttributes).join() : '';
+        if (geometry) shapes.set(geometry, shape);
+      }
+      const { isInstancedMesh, instanceColor } = object as THREE.InstancedMesh;
+      const ids = Array.isArray(material) ? material.map(({ uuid }) => uuid).join() : material.uuid;
+      kinds.set(`${ids}|${object.type}|${!!isInstancedMesh}|${!!instanceColor}|${object.receiveShadow}|${shape}`, object);
+    });
+    const some = new THREE.Group();
+    some.traverse = (visit) => kinds.forEach(visit);
+    const built = this.renderer.compileAsync(some, camera, scene).then(() => {
       // Asked for now, while the graphics side is idle; at the first draw each question would wait behind all earlier work
       for (const program of this.renderer.info.programs ?? []) {
         program.getUniforms();

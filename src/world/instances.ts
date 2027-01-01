@@ -1,16 +1,13 @@
 import * as THREE from 'three';
 import type { ObstacleIndex } from './obstacles';
 
-interface Instance {
-  matrix: THREE.Matrix4;
-  color?: THREE.ColorRepresentation;
-}
-
 interface InstanceSet {
   name: string;
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
-  instances: Instance[];
+  /** Sixteen numbers for each piece, and its tint. */
+  matrices: number[];
+  tints: (THREE.ColorRepresentation | undefined)[];
 }
 
 export class StreetInstances {
@@ -38,7 +35,7 @@ export class StreetInstances {
     const sharedBatch = `${geometry.id}/${material.uuid}`;
     let set = bucket.get(sharedBatch);
     if (!set) {
-      set = { name: key, geometry, material, instances: [] };
+      set = { name: key, geometry, material, matrices: [], tints: [] };
       bucket.set(sharedBatch, set);
     }
     const dummy = this.dummy;
@@ -46,7 +43,9 @@ export class StreetInstances {
     dummy.scale.set(w, h, d);
     dummy.rotation.set(pitch, yaw, roll, 'YXZ');
     dummy.updateMatrix();
-    set.instances.push({ matrix: dummy.matrix.clone(), color: tint });
+    const m = dummy.matrix.elements;
+    for (let i = 0; i < 16; i++) set.matrices.push(m[i]);
+    set.tints.push(tint);
   }
 
   build(name: string): THREE.Group {
@@ -55,12 +54,10 @@ export class StreetInstances {
     const color = new THREE.Color();
     for (const bucket of this.chunks.values()) {
       for (const set of bucket.values()) {
-        const mesh = new THREE.InstancedMesh(set.geometry, set.material, set.instances.length);
+        const mesh = new THREE.InstancedMesh(set.geometry, set.material, set.tints.length);
         mesh.name = set.name;
-        set.instances.forEach((instance, i) => {
-          mesh.setMatrixAt(i, instance.matrix);
-          if (instance.color !== undefined) mesh.setColorAt(i, color.set(instance.color));
-        });
+        mesh.instanceMatrix.array.set(set.matrices);
+        set.tints.forEach((tint, i) => { if (tint !== undefined) mesh.setColorAt(i, color.set(tint)); });
         mesh.computeBoundingSphere();
         mesh.receiveShadow = true;
         group.add(mesh);
@@ -118,18 +115,20 @@ export function tileMesh(mesh: THREE.Mesh, size = 260): THREE.Group {
   }
   const group = new THREE.Group();
   group.name = mesh.name;
+  /** The corner's number in the tile being cut, or -1. */
+  const remap = new Int32Array(position.count).fill(-1);
   for (const vertices of tiles.values()) {
-    const remap = new Map<number, number>();
+    const used: number[] = [];
     const indices = vertices.map((v) => {
-      let next = remap.get(v);
-      if (next === undefined) remap.set(v, next = remap.size);
-      return next;
+      if (remap[v] < 0) remap[v] = used.push(v) - 1;
+      return remap[v];
     });
+    for (const v of used) remap[v] = -1;
     const geometry = new THREE.BufferGeometry();
     for (const [name, attribute] of Object.entries(source.attributes)) {
       const width = attribute.itemSize;
-      const data = new Float32Array(remap.size * width);
-      for (const [from, to] of remap) for (let k = 0; k < width; k++) data[to * width + k] = attribute.getComponent(from, k);
+      const data = new Float32Array(used.length * width);
+      for (let to = 0; to < used.length; to++) for (let k = 0; k < width; k++) data[to * width + k] = attribute.getComponent(used[to], k);
       geometry.setAttribute(name, new THREE.BufferAttribute(data, width));
     }
     geometry.setIndex(indices);

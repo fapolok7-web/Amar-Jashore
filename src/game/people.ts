@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bodyShape, peopleMaterial, type BodyName } from './peoplePack';
 
 export interface PersonLook {
   shirt: THREE.ColorRepresentation;
@@ -19,6 +20,8 @@ export interface PersonLook {
   beard?: boolean;
   /** Plain clothes, as issued. */
   uniform?: boolean;
+  /** Someone from the character pack; the simple figure stands in when that is not there. */
+  body?: BodyName;
 }
 
 const ZONE = { skin: 0, shirt: 1, leg: 2, hair: 3, shoe: 4, helmet: 5, wrap: 6, arm: 7, tunic: 8, bun: 9, scarf: 10 } as const;
@@ -481,6 +484,8 @@ const POSE = 19;
 const LOOK = 13;
 /** Beyond this many metres from the player nobody can make out a face. */
 const CLOSE = 32;
+/** The same for the people of the character pack. */
+const DETAILED = 75;
 
 /** Everyone drawn at one level of detail. */
 class Layer {
@@ -493,8 +498,7 @@ class Layer {
   private slot = 0;
   private dressed = false;
 
-  constructor(capacity: number, fine: boolean) {
-    const geometry = personGeometry(fine);
+  constructor(capacity: number, geometry: THREE.BufferGeometry, paint: THREE.Material) {
     const attribute = (name: string, size: number) => {
       const buffer = new THREE.InstancedBufferAttribute(new Float32Array(capacity * size), size);
       geometry.setAttribute(name, buffer);
@@ -507,7 +511,7 @@ class Layer {
       { buffer: attribute('shirtColor', 3), from: 0 }, { buffer: attribute('pantsColor', 3), from: 3 }, { buffer: attribute('skinColor', 3), from: 6 },
       { buffer: attribute('style', 4), from: 9 }, // woman (1), bearded (2) or uniformed (3); tunic; scarf; a number of one's own
     ];
-    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh = new THREE.InstancedMesh(geometry, paint, capacity);
     this.mesh.frustumCulled = false; // instances are spread across the map
     this.mesh.count = 1; // an empty pose, so the shader is ready before the first person appears
   }
@@ -555,13 +559,16 @@ export class Crowd {
   private readonly poses: Float32Array;
   private readonly looks: Float32Array;
   private readonly worn: Uint8Array;
+  /** Those from the character pack: which body each has, and the layer that draws it. */
+  private readonly bodies: (BodyName | undefined)[] = [];
+  private readonly modelled = new Map<BodyName, Layer>();
 
   constructor(private readonly capacity: number) {
     this.poses = new Float32Array(capacity * POSE);
     this.looks = new Float32Array(capacity * LOOK);
     this.worn = new Uint8Array(capacity * 2);
-    this.near = new Layer(capacity, true);
-    this.far = new Layer(capacity, false);
+    this.near = new Layer(capacity, personGeometry(true), material);
+    this.far = new Layer(capacity, personGeometry(false), material);
     this.mesh = this.near.mesh;
     this.mesh.name = 'Crowd';
     this.mesh.add(this.far.mesh);
@@ -581,8 +588,26 @@ export class Crowd {
     this.looks[at + 12] = (id * 0.618 + 0.31) % 1;
     this.worn[id * 2] = look.hat ? 2 : look.helmet ? 1 : 0;
     this.worn[id * 2 + 1] = look.wrap ? 1 : 0;
+    this.bodies.push(look.body);
     this.hide(id);
     return id;
+  }
+
+  /** Draws everyone with this body; null while the character pack is not there. */
+  private layerOf(body: BodyName): Layer | null {
+    let layer = this.modelled.get(body);
+    if (layer) return layer;
+    const shape = bodyShape(body);
+    if (!shape) return null;
+    // The body itself is shared, only what differs per person is not
+    const own = new THREE.BufferGeometry();
+    own.setIndex(shape.index);
+    for (const [name, attribute] of Object.entries(shape.attributes)) own.setAttribute(name, attribute);
+    layer = new Layer(this.bodies.filter((other) => other === body).length, own, peopleMaterial);
+    layer.mesh.name = `Crowd ${body}`;
+    this.mesh.add(layer.mesh);
+    this.modelled.set(body, layer);
+    return layer;
   }
 
   /** `pitch` tips the whole figure forward about its feet: a quarter turn lies face down. */
@@ -607,6 +632,7 @@ export class Crowd {
     const { poses, near, far } = this;
     near.begin();
     far.begin();
+    for (const body of new Set(this.bodies)) if (body) this.layerOf(body)?.begin();
     for (let id = 0; id < this.count; id++) {
       const at = id * POSE;
       if (poses[at + 15] === 0) continue;
@@ -614,16 +640,21 @@ export class Crowd {
       const pz = poses[at + 14];
       const range = (px - x) ** 2 + (pz - z) ** 2;
       if (range > reach * reach || !inView(px, poses[at + 13], pz)) continue;
-      (range < CLOSE * CLOSE ? near : far).draw(id, poses, this.looks, this.worn);
+      const body = this.bodies[id];
+      const modelled = body && range < DETAILED * DETAILED ? this.modelled.get(body) : undefined;
+      (modelled ?? (range < CLOSE * CLOSE ? near : far)).draw(id, poses, this.looks, this.worn);
     }
     near.end();
     far.end();
+    for (const layer of this.modelled.values()) layer.end();
   }
 }
 
 const SKINS = [0x8a5a3c, 0xa06a45, 0x75482f, 0xb27b54, 0x94603f];
 const SHIRTS = [0xd9dde0, 0x5f7f9b, 0x7a2f33, 0xb8ab8c, 0x44566e, 0x5c6e4a, 0xc9b9a6, 0x37474f, 0x9a5b3c];
 const TROUSERS = [0x23272f, 0x34435a, 0x4d4236, 0x1c1d20, 0x5d5a50];
+/** Dark, since a bright one drawn over the head looks like dyed hair. */
+const ORNAS = [0x15151a, 0x35101a, 0x131c36, 0x0f2a20];
 const BRIGHT = [0xa5324a, 0x2f7f73, 0xc9772f, 0x7b4a92, 0x37589a, 0xb23a6b, 0x3f7f4f, 0xd0a53a];
 
 /** What the people of the town wear, one after another. */
@@ -631,12 +662,19 @@ export function townsperson(i: number): PersonLook {
   const skin = SKINS[(i * 3) % SKINS.length];
   const [bright, other] = [BRIGHT[(i * 5) % BRIGHT.length], BRIGHT[(i * 5 + 3) % BRIGHT.length]];
   const man = { shirt: SHIRTS[(i * 4) % SHIRTS.length], pants: TROUSERS[(i * 2) % TROUSERS.length], skin };
+  const cap = i % 16 === 4;
   switch (i % 8) {
-    case 1: return { ...man, pants: other, wrap: true };
-    case 2: return { shirt: bright, pants: other, skin, woman: true, tunic: true, scarf: true };
-    case 4: return { shirt: [0xe9e7df, 0xbfd0d6, 0xd8cfb4][i % 3], pants: 0xe4e2da, skin, tunic: true, beard: true, helmet: i % 16 === 4 };
-    case 5: return { shirt: other, pants: bright, skin, woman: true, wrap: true };
-    case 7: return { shirt: other, pants: 0x1d2026, skin, woman: true, tunic: true, scarf: i % 16 === 7 };
-    default: return man;
+    case 1: return { ...man, pants: other, wrap: true, body: (['blazer', 'hoodie', 'jacket'] as const)[(i >> 3) % 3] };
+    case 2: return { shirt: bright, pants: ORNAS[(i >> 3) % ORNAS.length], skin, woman: true, tunic: true, scarf: true, body: 'orna' };
+    case 4: return { shirt: [0xe9e7df, 0xbfd0d6, 0xd8cfb4][i % 3], pants: 0xe4e2da, skin, tunic: true, beard: true, helmet: cap, body: cap ? 'cap' : 'vest' };
+    case 5: return { shirt: other, pants: bright, skin, woman: true, wrap: true, body: 'saree' };
+    case 7: return { shirt: other, pants: 0x1d2026, skin, woman: true, tunic: true, scarf: i % 16 === 7, body: i % 16 === 7 ? 'orna' : 'kameez' };
+    default: return { ...man, body: (['hoodie', 'vest', 'jacket', 'cap', 'blazer'] as const)[(i * 3) % 5] };
   }
+}
+
+/** District police as the dress rules of June 2026 have it: deep blue shirt, khaki trousers. */
+export function policeOfficer(i: number): PersonLook {
+  const woman = i % 3 === 1;
+  return { shirt: 0x141d36, pants: 0x9c8455, skin: SKINS[(i * 2) % SKINS.length], uniform: true, helmet: !woman, body: woman ? 'policewoman' : 'officer' };
 }

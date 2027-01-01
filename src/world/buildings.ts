@@ -4,6 +4,7 @@ import type { GeoProjection, Point2D } from './projection';
 import type { RoadSpatialGrid } from './roads';
 import type { WorldPlace } from './places';
 import type { GraphicsQuality } from '../store/save';
+import { Pad } from './landmarkKit';
 import { cellKey, pointInPolygon, polygonArea, polygonsOverlap, segmentDistanceSquared } from './geometry';
 import { buildingProfile, Facade, facadeMaterial, makeFacadeAtlas, stableHash, type FacadeId } from './facades';
 import { keepNear, restrictInstances, StreetInstances } from './instances';
@@ -60,16 +61,17 @@ function cleanFootprint(points: Point2D[]): Point2D[] {
 }
 
 interface ChunkBuffers {
-  positions: number[];
-  normals: number[];
-  colors: number[];
-  uv: number[];
-  facades: number[];
-  indices: number[];
+  positions: Pad<Float32Array>;
+  normals: Pad<Float32Array>;
+  colors: Pad<Float32Array>;
+  uv: Pad<Float32Array>;
+  facades: Pad<Float32Array>;
+  indices: Pad<Uint32Array>;
 }
 
 function buffers(): ChunkBuffers {
-  return { positions: [], normals: [], colors: [], uv: [], facades: [], indices: [] };
+  const room = () => new Pad(new Float32Array(4096));
+  return { positions: room(), normals: room(), colors: room(), uv: room(), facades: room(), indices: new Pad(new Uint32Array(4096)) };
 }
 
 interface PreparedBuilding {
@@ -449,12 +451,13 @@ export function buildBuildingMesh(
   const wards: WardChunk[] = [];
   for (const [key, buf] of chunks) {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.colors, 3));
-    geo.setAttribute('facade', new THREE.Float32BufferAttribute(buf.facades, 1));
-    geo.setIndex(buf.indices);
+    geo.setAttribute('position', new THREE.BufferAttribute(buf.positions.taken(), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(buf.normals.taken(), 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(buf.uv.taken(), 2));
+    geo.setAttribute('color', new THREE.BufferAttribute(buf.colors.taken(), 3));
+    geo.setAttribute('facade', new THREE.BufferAttribute(buf.facades.taken(), 1));
+    geo.setIndex(new THREE.BufferAttribute(buf.indices.taken(), 1));
+    chunks.delete(key);
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, material);
     mesh.name = `Building block ${key}`;

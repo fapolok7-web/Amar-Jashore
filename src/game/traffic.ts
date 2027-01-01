@@ -5,7 +5,7 @@ import type { Point2D } from '../world/projection';
 import type { TrafficRoad } from '../world/roads';
 import type { GraphicsQuality } from '../store/save';
 import { vehicleContactShadow } from './vehicle';
-import { HAND_BUILT, wheelGeometry, type LampPlace, type WheelKind, type WheelPlace } from './trafficModels';
+import { HAND_BUILT, policeSigns, wheelGeometry, type LampPlace, type WheelKind, type WheelPlace } from './trafficModels';
 import { repaint, trafficMaterial, windowMaterial } from './trafficPaint';
 import type { StreetSignals } from '../world/streets';
 import type { PhysicsWorld } from './physics';
@@ -25,7 +25,7 @@ interface Corridor extends TrafficRoad {
 const PAINTS: Record<(typeof kinds)[number], number[]> = {
   sedan: [0xe9ebea, 0x9ea4a8, 0x1c1f23, 0x7a1f22, 0x24405e], suv: [0x23272b, 0xe6e7e4, 0x5a1a1e, 0x8b9398], van: [0xeeeeea, 0xc9cdce, 0x2c4a66],
   bus: [0x1f7a4c, 0x1d5b9c, 0xb52c26], truck: [0x2f6fb0, 0xd98a1c, 0x2b7a4b], cng: [0x1d7a45, 0x176b3d], easybike: [0xc4262c, 0x1f6fb2, 0x2d8a4e, 0xd9851e],
-  rickshaw: [0x2f7fc1, 0xc2324f, 0x2c9a63], bike: [0xb01c22, 0x1b1d20, 0x1f4f94],
+  rickshaw: [0x2f7fc1, 0xc2324f, 0x2c9a63], bike: [0xb01c22, 0x1b1d20, 0x1f4f94], police: [0x0f2343],
 };
 const WHEEL_KINDS: WheelKind[] = ['car', 'heavy', 'scooter', 'moto', 'cycle'];
 
@@ -86,6 +86,7 @@ const FOOTPRINT: Record<Kind, [number, number, number, number]> = {
   easybike: [0.66, 1.3, 0.8, 0.45], cng: [0.68, 1.25, 0.8, 0.5], sedan: [0.86, 2.15, 0.7, 1.2], suv: [0.88, 2.13, 0.85, 1.6],
   van: [0.97, 2.45, 1.0, 2.1], bike: [0.34, 1.0, 0.7, 0.25], bus: [1.1, 3.4, 1.25, 9],
   rickshaw: [0.6, 1.35, 0.7, 0.2], truck: [1.12, 3.1, 1.2, 8],
+  police: [0.86, 2.45, 0.95, 1.9],
   army_jeep: [0.86, 2.05, 0.85, 1.9], army_truck: [1.15, 3.55, 1.35, 9], army_apc: [1.2, 3.55, 1.05, 13],
 };
 
@@ -96,9 +97,9 @@ interface SpawnPoint {
   z: number;
 }
 
-const kinds = ['easybike', 'cng', 'sedan', 'van', 'bike', 'bus', 'rickshaw', 'truck', 'cng', 'suv'] as const;
+const kinds = ['easybike', 'cng', 'sedan', 'police', 'van', 'bike', 'bus', 'rickshaw', 'truck', 'cng', 'suv'] as const;
 type Kind = (typeof kinds)[number] | ArmyKind;
-const CRUISE: Partial<Record<Kind, number>> = { rickshaw: 3.6, easybike: 5.2, cng: 7.4, van: 9.4, army_jeep: 9.2, army_truck: 7.6, army_apc: 7 };
+const CRUISE: Partial<Record<Kind, number>> = { rickshaw: 3.6, easybike: 5.2, cng: 7.4, van: 9.4, police: 8.2, army_jeep: 9.2, army_truck: 7.6, army_apc: 7 };
 const isArmy = (kind: Kind): kind is ArmyKind => (ARMY_KINDS as readonly string[]).includes(kind);
 
 function poseAt(corridor: Corridor, distance: number): { x: number; z: number; dx: number; dz: number } {
@@ -278,6 +279,7 @@ export class TrafficManager {
       const [halfW, halfL] = FOOTPRINT[kind];
       model.add(vehicleContactShadow(halfW * 2 + 0.6, halfL * 2 + 0.7), new THREE.Mesh(repaint(body, paint), trafficMaterial));
       if (windows) model.add(new THREE.Mesh(windows, windowMaterial));
+      if (kind === 'police') model.add(policeSigns());
       this.models.set(key, model);
     }
     return { mesh: model.clone(), wheels, lamps };
@@ -300,10 +302,10 @@ export class TrafficManager {
       vehicle.updateMatrix();
       for (const lamp of lamps) {
         // A broken down vehicle flashes all its indicators for a while
-        const on = lamp.turn ? blink && (wreck ? wreck.age < 40 : Math.abs(steer) > 0.1 && Math.sign(steer) === -lamp.side) : braking && !wreck;
+        const on = lamp.beacon ? !wreck && this.clock % 0.5 < 0.25 === lamp.side < 0 : lamp.turn ? blink && (wreck ? wreck.age < 40 : Math.abs(steer) > 0.1 && Math.sign(steer) === -lamp.side) : braking && !wreck;
         if (!on || glowing >= this.lit.instanceMatrix.count) continue;
-        this.lit.setColorAt(glowing, lamp.turn ? INDICATOR : BRAKE);
-        this.lit.setMatrixAt(glowing++, spin.makeScale(lamp.w, lamp.h, 1).setPosition(lamp.x, lamp.y, lamp.z).premultiply(vehicle.matrix));
+        this.lit.setColorAt(glowing, lamp.beacon ? lamp.side < 0 ? BLUE : BRAKE : lamp.turn ? INDICATOR : BRAKE);
+        this.lit.setMatrixAt(glowing++, spin.makeScale(lamp.w, lamp.h, lamp.beacon ? 18 : 1).setPosition(lamp.x, lamp.y, lamp.z).premultiply(vehicle.matrix));
       }
       for (const { kind, x, y, z, radius, width } of wheels) {
         const mesh = this.wheels.get(kind)!;
@@ -346,8 +348,10 @@ export class TrafficManager {
       let kind: Kind = kinds[index % kinds.length];
       if (point.corridor.army && index % 6 !== 5) kind = (['army_jeep', 'army_truck', 'army_apc', 'army_truck', 'army_jeep'] as const)[index % 6];
       else if ((kind === 'bus' || kind === 'truck') && point.corridor.width < 6.3) kind = 'cng';
+      else if (kind === 'police' && this.agents.some((agent) => agent.mesh.userData.police && Math.hypot(agent.mesh.position.x - point.x, agent.mesh.position.z - point.z) < 120)) kind = 'sedan';
       else if ((kind === 'van' || kind === 'suv') && point.corridor.width < 5.0) kind = 'sedan';
       const { mesh, wheels, lamps } = this.model(kind, index);
+      mesh.userData.police = kind === 'police';
       mesh.position.set(point.x, point.corridor.elevation, point.z);
       this.group.add(mesh);
       this.agents.push({
@@ -356,8 +360,8 @@ export class TrafficManager {
         army: isArmy(kind),
         speed: CRUISE[kind] ?? 9.8,
         currentSpeed: 2.7,
-        radius: kind === 'bus' || kind === 'truck' || kind === 'army_truck' || kind === 'army_apc' ? 2.65 : kind === 'van' ? 1.95 : kind === 'sedan' || kind === 'suv' ? 1.55 : 1.03,
-        minRoadWidth: kind === 'bus' || kind === 'truck' ? 6.3 : kind === 'van' ? 5.0 : 0,
+        radius: kind === 'bus' || kind === 'truck' || kind === 'army_truck' || kind === 'army_apc' ? 2.65 : kind === 'van' || kind === 'police' ? 1.95 : kind === 'sedan' || kind === 'suv' ? 1.55 : 1.03,
+        minRoadWidth: kind === 'bus' || kind === 'truck' ? 6.3 : kind === 'van' || kind === 'police' ? 5.0 : 0,
         halfW: FOOTPRINT[kind][0], height: FOOTPRINT[kind][2] * 2, halfL: FOOTPRINT[kind][1], mass: FOOTPRINT[kind][3],
         body: this.physics?.createMover(FOOTPRINT[kind][0], FOOTPRINT[kind][2], FOOTPRINT[kind][1]),
         shoveX: 0, shoveZ: 0, shoveVx: 0, shoveVz: 0, shoveYaw: 0, stunned: 0, blockedFor: 0, dodge: 0,
@@ -487,7 +491,7 @@ export class TrafficManager {
     if (!agent.shapes) {
       agent.shapes = new Map();
       for (const part of mesh.children) {
-        if (!(part instanceof THREE.Mesh) || part.userData.contactShadow) continue;
+        if (!(part instanceof THREE.Mesh) || part.userData.contactShadow || part.userData.sign) continue;
         // Big flat panels have no points in the middle that could give way, so they get some first
         const count = (part.geometry.index ?? part.geometry.getAttribute('position')).count;
         part.geometry = count < 24000 ? finer.modify(part.geometry) : part.geometry.clone();
@@ -761,6 +765,7 @@ export class TrafficManager {
 const spin = new THREE.Matrix4();
 const turned = new THREE.Matrix4();
 const BRAKE = new THREE.Color(1, 0.07, 0.04);
+const BLUE = new THREE.Color(0.05, 0.22, 1);
 const INDICATOR = new THREE.Color(1, 0.5, 0.06);
 const size = new THREE.Vector3();
 const finer = new TessellateModifier(0.45, 5);

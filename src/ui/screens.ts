@@ -723,6 +723,11 @@ export class GameScreens {
             by <a href="https://sketchfab.com/bohmerang" target="_blank" rel="noopener noreferrer">bohmerang</a>,
             <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>, pictures made smaller for this game
           </p>
+          <p class="osm-about-link">
+            People: based on <a href="https://sketchfab.com/3d-models/20-npc-characters-pack-lowpoly-be953ba983844586895ef8caf303e3f4" target="_blank" rel="noopener noreferrer">20 NPC Characters Pack - Lowpoly</a>
+            on Sketchfab (author named on that page), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>, with new clothes, colours and fewer polygons. Police pickup modelled after a photo by
+            <a href="https://commons.wikimedia.org/wiki/File:Bangladesh_Police_(DMP)_2nd_gen_Mitsubishi_L200_(26614784134).jpg" target="_blank" rel="noopener noreferrer">Shadman Samee</a>, CC BY-SA 2.0
+          </p>
         </div>
       </div>
     `;

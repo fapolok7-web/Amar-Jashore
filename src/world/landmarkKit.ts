@@ -26,7 +26,53 @@ export interface Face {
   nx: number; nz: number;
 }
 
-interface Surface { positions: number[]; normals: number[]; colors: number[] }
+/**
+ * Numbers for the graphics card, in a typed array that grows. Every kit writes into the same few and copies out what it
+ * used: over a thousand houses on ordinary arrays kept the browser clearing memory for half of the time they took.
+ */
+export class Pad<T extends Float32Array | Int8Array | Uint16Array | Uint32Array> {
+  length = 0;
+  constructor(private data: T) {}
+  /** Makes room for `count` more and returns where they go. */
+  room(count: number): T {
+    if (this.length + count > this.data.length) {
+      const bigger = new (this.data.constructor as new (size: number) => T)(Math.max(this.data.length * 2, this.length + count));
+      bigger.set(this.data);
+      this.data = bigger;
+    }
+    return this.data;
+  }
+  push(...values: number[]): void {
+    const data = this.room(values.length);
+    for (const value of values) data[this.length++] = value;
+  }
+  taken(): T { return this.data.slice(0, this.length) as T; }
+}
+class Surface {
+  private readonly positions = new Pad(new Float32Array(6144));
+  private readonly normals = new Pad(new Int8Array(6144));
+  private readonly colors = new Pad(new Uint16Array(6144));
+  add(x: number, y: number, z: number, nx: number, ny: number, nz: number, tone: THREE.Color): void {
+    const { positions, normals, colors } = this;
+    const i = positions.length;
+    const [p, n, c] = [positions.room(3), normals.room(3), colors.room(3)];
+    p[i] = x; p[i + 1] = y; p[i + 2] = z;
+    n[i] = Math.round(nx * 127); n[i + 1] = Math.round(ny * 127); n[i + 2] = Math.round(nz * 127);
+    c[i] = Math.round(tone.r * 65535); c[i + 1] = Math.round(tone.g * 65535); c[i + 2] = Math.round(tone.b * 65535);
+    positions.length = normals.length = colors.length = i + 3;
+  }
+  /** The shape so far; the surface is empty again afterwards. */
+  take(): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(this.positions.taken(), 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(this.normals.taken(), 3, true));
+    geometry.setAttribute('color', new THREE.BufferAttribute(this.colors.taken(), 3, true));
+    this.positions.length = this.normals.length = this.colors.length = 0;
+    return geometry;
+  }
+}
+/** Surfaces no kit is writing to. */
+const spare: Surface[] = [];
 
 const ATLAS_W = 2048;
 const ATLAS_H = 4096;
@@ -139,10 +185,6 @@ function toneOf(color: number): THREE.Color {
   if (!tone) TONES.set(color, tone = new THREE.Color(color));
   return tone;
 }
-function scaled<T extends Int8Array | Uint16Array>(out: T, values: readonly number[], by: number): T {
-  for (let i = 0; i < values.length; i++) out[i] = Math.round(values[i] * by);
-  return out;
-}
 
 /** Collects the parts of one landmark. */
 export class LandmarkKit {
@@ -177,7 +219,7 @@ export class LandmarkKit {
 
   private surface(finish: Finish): Surface {
     let surface = this.surfaces.get(finish);
-    if (!surface) this.surfaces.set(finish, surface = { positions: [], normals: [], colors: [] });
+    if (!surface) this.surfaces.set(finish, surface = spare.pop() ?? new Surface());
     return surface;
   }
 
@@ -189,11 +231,14 @@ export class LandmarkKit {
     let [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
     const l = Math.hypot(nx, ny, nz) || 1;
     nx /= l; ny /= l; nz /= l;
-    const { positions, normals, colors } = this.surface(finish);
-    const { r, g, b: blue } = toneOf(color);
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
-    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-    colors.push(r, g, blue, r, g, blue, r, g, blue, r, g, blue, r, g, blue, r, g, blue);
+    const out = this.surface(finish);
+    const tone = toneOf(color);
+    out.add(a[0], a[1], a[2], nx, ny, nz, tone);
+    out.add(b[0], b[1], b[2], nx, ny, nz, tone);
+    out.add(c[0], c[1], c[2], nx, ny, nz, tone);
+    out.add(a[0], a[1], a[2], nx, ny, nz, tone);
+    out.add(c[0], c[1], c[2], nx, ny, nz, tone);
+    out.add(d[0], d[1], d[2], nx, ny, nz, tone);
   }
 
   private at(face: Face, u: number, y: number, d: number): number[] {
@@ -221,15 +266,14 @@ export class LandmarkKit {
     const normal = flat.getAttribute('normal');
     const turn = new THREE.Matrix3().getNormalMatrix(matrix);
     const v = new THREE.Vector3();
+    const n = new THREE.Vector3();
     const out = this.surface(finish);
     this.tone = toneOf(color);
     for (let i = 0; i < position.count; i++) {
       if (skipBack && normal.getZ(i) < -0.9) continue;
       v.fromBufferAttribute(position, i).applyMatrix4(matrix);
-      out.positions.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(normal, i).applyMatrix3(turn).normalize();
-      out.normals.push(v.x, v.y, v.z);
-      out.colors.push(this.tone.r, this.tone.g, this.tone.b);
+      n.fromBufferAttribute(normal, i).applyMatrix3(turn).normalize();
+      out.add(v.x, v.y, v.z, n.x, n.y, n.z, this.tone);
     }
   }
 
@@ -260,11 +304,7 @@ export class LandmarkKit {
       const [p, q, r] = [outline[a], outline[b], outline[c]];
       const up = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z) > 0;
       for (const [y, ny] of underside ? [[y1, 1], [y0, -1]] : [[y1, 1]]) {
-        for (const s of up === (ny > 0) ? [p, q, r] : [p, r, q]) {
-          out.positions.push(s.x, y, s.z);
-          out.normals.push(0, ny, 0);
-          out.colors.push(this.tone.r, this.tone.g, this.tone.b);
-        }
+        for (const s of up === (ny > 0) ? [p, q, r] : [p, r, q]) out.add(s.x, y, s.z, 0, ny, 0, this.tone);
       }
     }
     if (y1 - y0 > 0.01) this.walls(outline, y0, y1, color, finish);
@@ -310,17 +350,15 @@ export class LandmarkKit {
 
   build(materials: Record<Finish, THREE.Material>): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = [];
-    for (const [finish, { positions, normals, colors }] of this.surfaces) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(scaled(new Int8Array(normals.length), normals, 127), 3, true));
-      geometry.setAttribute('color', new THREE.BufferAttribute(scaled(new Uint16Array(colors.length), colors, 65535), 3, true));
-      const mesh = new THREE.Mesh(geometry, materials[finish]);
+    for (const [finish, surface] of this.surfaces) {
+      const mesh = new THREE.Mesh(surface.take(), materials[finish]);
+      spare.push(surface);
       mesh.name = `landmark ${finish}`;
       mesh.castShadow = finish !== 'glass';
       mesh.receiveShadow = true;
       meshes.push(mesh);
     }
+    this.surfaces.clear();
     const { positions, normals, uv, index } = this.signs;
     if (index.length) {
       const geometry = new THREE.BufferGeometry();

@@ -12,7 +12,7 @@ import {
   impostorFrame, seeded, TREE_KINDS, TREE_SHAPE, type TreeKind,
 } from '../world/foliage';
 import type { GraphicsQuality } from '../store/save';
-import { Crowd, townsperson } from './people';
+import { Crowd, policeOfficer, townsperson } from './people';
 
 interface TreePoint extends Point2D { kind: TreeKind; size: number; yaw: number; tint: number }
 interface WalkPath { a: Point2D; b: Point2D; length: number; y: number }
@@ -26,6 +26,8 @@ interface Pedestrian {
   phase: number;
   direction: number;
   height: number;
+  /** On the beat: walks slower and does not run from a fire. */
+  police: boolean;
   /** Set from the moment a car hits them until they are back on their path. */
   tumble?: Tumble;
   flight?: Flight;
@@ -61,7 +63,7 @@ export class WorldPropsManager {
   private readonly grassRadius = { value: 34 };
   private grassX = Infinity;
   private grassZ = Infinity;
-  private readonly crowd = new Crowd(28);
+  private readonly crowd = new Crowd(32);
   private readonly gardens: THREE.Group;
   private readonly pedestrians: Pedestrian[] = [];
   private readonly paths = new Map<string, WalkPath[]>();
@@ -293,10 +295,11 @@ export class WorldPropsManager {
     this.gardens = garden.build('Park beds and benches');
     this.group.add(this.farTrees, this.grass, this.gardens, this.crowd.mesh);
     const skins = [0x8a5a3c, 0xa06a45, 0x75482f, 0xb27b54];
-    for (let i = 0; i < 24; i++) {
-      const id = this.crowd.add(townsperson(i));
+    for (let i = 0, town = 0; i < 28; i++) {
+      const police = i % 7 === 2;
+      const id = this.crowd.add(police ? policeOfficer(i) : townsperson(town++));
       this.pedestrians.push({
-        id, x: 0, z: 0, step: 0, speed: 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: 0.92 + (i * 7 % 10) * 0.014, away: 0,
+        id, x: 0, z: 0, step: 0, police, speed: police ? 0.85 : 1.05 + i % 5 * 0.1, phase: i * 1.4, direction: 1, height: police ? 1.02 : 0.92 + (i * 7 % 10) * 0.014, away: 0,
       });
     }
     for (let i = 0; i < 2; i++) this.medics.push(this.crowd.add({ shirt: 0xf4f6f6, pants: 0x1f4f8f, skin: skins[i], uniform: true }));
@@ -500,7 +503,7 @@ export class WorldPropsManager {
     let [dx, dz] = [home.x - f.x, home.z - f.z];
     let pace = 0;
     let arms = 0;
-    if (alarm && danger < SAFE) {
+    if (alarm && danger < (p.police ? CLOSE : SAFE)) {
       // Straight away from the flames at first, then this way and that without knowing where to go
       f.turn += dt;
       const lost = THREE.MathUtils.smoothstep(danger, CLOSE, CLOSE + 8);
@@ -514,7 +517,7 @@ export class WorldPropsManager {
     } else if (alarm) {
       // Ran further than that: stops and stares at it
       [dx, dz] = [alarm.x - f.x, alarm.z - f.z];
-      arms = p.id % 2 ? -0.4 : 0;
+      arms = p.police || p.id % 2 ? -0.4 : 0;
     } else {
       f.calm += dt;
       const far = Math.hypot(dx, dz);
@@ -638,7 +641,7 @@ export class WorldPropsManager {
         for (const path of this.paths.get(this.cellKey(x + ox * 84, z + oz * 84)) ?? []) choices.add(path);
       }
       const nearby = [...choices];
-      const count = this.quality === 'high' ? 24 : this.quality === 'medium' ? 15 : 7;
+      const count = this.quality === 'high' ? 28 : this.quality === 'medium' ? 17 : 8;
       this.pedestrians.forEach((ped, i) => {
         if (i >= count) {
           ped.path = ped.tumble = ped.flight = undefined;

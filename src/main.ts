@@ -43,6 +43,7 @@ import { TrafficManager } from './game/traffic';
 import { setTrafficNight } from './game/trafficPaint';
 import { AmbulanceService } from './game/ambulance';
 import { WorldPropsManager } from './game/worldProps';
+import { clothMask, loadPeople } from './game/peoplePack';
 import { LivingWorldManager } from './game/livingWorld';
 import { CantonmentGarrison } from './game/cantonment';
 import { onRunway, runwaySpot, type Runway } from './game/aircraft';
@@ -248,17 +249,11 @@ async function bootstrap() {
   // Every vehicle comes in alongside the map, so choosing one in the garage never waits
   const cars = glbVehicles.loadManifest().then(() => Promise.all(VEHICLES.map((spec) => glbVehicles.load(spec))));
 
-  // 1. Load OSM data & projection
-  const data = await loadJashoreData((_label, frac) => intro.progress(frac * 0.5));
-  const projection = new GeoProjection(data.meta.bbox);
-  const worldBounds = data.worldBounds ?? data.meta.bbox;
-  const ground = {
-    ...projection.getBoundsMeters(worldBounds),
-    center: projection.project((worldBounds.south + worldBounds.north) / 2, (worldBounds.west + worldBounds.east) / 2),
-  };
-  const places = projectPlaces(data.places, projection);
+  const mapOnItsWay = loadJashoreData((_label, frac) => intro.progress(frac * 0.5));
+  const people = loadPeople();
+  mapOnItsWay.catch(() => {}); // awaited below, where a failure is shown
 
-  // 2. Three.js scene, renderer & lighting
+  // 1. Three.js scene, renderer & lighting, while the map is still on its way
   const scene = new THREE.Scene();
   const followCam = new FollowCamera(window.innerWidth / window.innerHeight);
 
@@ -283,12 +278,22 @@ async function bootstrap() {
   renderer.debug.checkShaderErrors = location.search.includes('check-shaders'); // reading the logs back stalls loading
   const lighting = new CityLighting(scene, renderer);
   const postFx = new PostProcessingPipeline(renderer);
-
-  // Every car in every paint finish (colours share them). The graphics card gets them ready while the city is built here.
-  const showroom = new Showroom();
   const { graphics, timeOfDay } = save.settings;
   lighting.configure(timeOfDay, graphics, softwareRenderer);
   postFx.configure(timeOfDay, graphics, softwareRenderer);
+
+  // 2. Load OSM data & projection
+  const data = await mapOnItsWay;
+  const projection = new GeoProjection(data.meta.bbox);
+  const worldBounds = data.worldBounds ?? data.meta.bbox;
+  const ground = {
+    ...projection.getBoundsMeters(worldBounds),
+    center: projection.project((worldBounds.south + worldBounds.north) / 2, (worldBounds.west + worldBounds.east) / 2),
+  };
+  const places = projectPlaces(data.places, projection);
+
+  // Every car in every paint finish (colours share them). The graphics card gets them ready while the city is built here.
+  const showroom = new Showroom();
   showroom.setMood(timeOfDay, scene.environment, renderer.shadowMap.enabled);
   const everyCar = new THREE.Group();
   const lineUpCars = () => {
@@ -336,6 +341,7 @@ async function bootstrap() {
     places,
   );
   scene.add(buildingsGroup);
+  data.buildings = []; // sixty thousand outlines nobody reads again
   followCam.setObstructionTest((x, y, z) => colliderGrid.blocksAtHeight({ x, z }, 0.48, y));
   const railways = buildInfrastructure(data.infrastructure ?? [], projection, roadGrid, colliderGrid, places);
   scene.add(railways.group);
@@ -372,9 +378,14 @@ async function bootstrap() {
   const routeLine = new RouteLine3D();
   scene.add(routeLine.line);
 
+  // The driver starts on the city's shaders now and builds them beside the work below
+  updateBuildingLod(0, 0, graphics);
+  void postFx.compile(scene, followCam.camera).built;
+
   // 4. Rapier physics, vehicle, traffic & props
   intro.progress(0.84);
-  await cars;
+  await Promise.all([cars, people]);
+  if (clothMask.image) renderer.initTexture(clothMask);
   if (!carShaders) lineUpCars();
   const physics = await PhysicsWorld.create(colliderGrid, ground, obstacles);
   const spawnOrigin = nav.findNearestRoadPoint(0, 0);
@@ -936,7 +947,23 @@ async function bootstrap() {
       place.add(player.mesh, everyCar);
       return postFx.compile(place, camera);
     });
-    await Promise.all(compiled.map(({ built }) => built));
+    // Trees, grass, shadows and landmark walls only join the scene close by: visit the station, the Collectorate, the start
+    const stops = [{ x: -648, z: 1700 }, { x: -720, z: 330 }, spawnOrigin];
+    const visit = (x: number, z: number) => {
+      const { graphics: quality } = save.settings;
+      worldProps.update(0, 0, x, z);
+      updateBuildingLod(x, z, quality);
+      publicSpaces.update(x, z, quality, 0);
+      view.position.set(x - 9, 5, z - 13);
+      view.lookAt(x, 1, z);
+      lighting.follow(x, z, view.position, 0);
+      return postFx.compile(scene, view);
+    };
+    // Their shaders are ordered along with the rest, so nobody waits for each stop in turn
+    const ordered = stops.map(({ x, z }) => visit(x, z).built);
+    view.position.set(-9, 5, -13);
+    view.lookAt(0, 1, 0);
+    await Promise.all([...compiled.map(({ built }) => built), ...ordered]);
     for (const [i, [place, camera, progress]] of rounds.entries()) {
       intro.progress(progress);
       place.add(player.mesh, everyCar);
@@ -949,16 +976,8 @@ async function bootstrap() {
     }
     everyCar.removeFromParent();
     player.syncMesh();
-    // Trees, grass, shadows and landmark walls only join the scene close by: visit the station, the Collectorate, the start
-    for (const { x, z } of [{ x: -648, z: 1700 }, { x: -720, z: 330 }, spawnOrigin]) {
-      const { graphics: quality } = save.settings;
-      worldProps.update(0, 0, x, z);
-      updateBuildingLod(x, z, quality);
-      publicSpaces.update(x, z, quality, 0);
-      view.position.set(x - 9, 5, z - 13);
-      view.lookAt(x, 1, z);
-      lighting.follow(x, z, view.position, 0);
-      const { shaders, built } = postFx.compile(scene, view);
+    for (const { x, z } of stops) {
+      const { shaders, built } = visit(x, z);
       await built;
       await postFx.warm(scene, view, shaders, everyCar, painted);
       postFx.render(scene, view);

@@ -61,6 +61,12 @@ A baked file stops being usable if the vehicle's manifest entry changes (other t
 2. Run `npm run dev`.
 3. Open `http://localhost:5173/scripts/bake-vehicles.html`. Add `?id=torino_byd` to bake one vehicle.
 
+## People
+
+`baked/people.bin` holds the people who walk in town and the police: ten bodies in one file with their pictures. It is made from `npc_pack.glb` in this folder (not in git) by opening `http://localhost:5173/scripts/bake-people.html` with the dev server running. `scripts/bake-people.ts` says which characters are used and which part of each picture is skin, top or trousers. Without the file the game draws simple figures.
+
+Source: "20 NPC Characters Pack - Lowpoly" by the Sketchfab user ANTISEMITIC (the account's own name), https://sketchfab.com/3d-models/20-npc-characters-pack-lowpoly-be953ba983844586895ef8caf303e3f4, CC BY 4.0. Changed: clothes, colours, pose, fewer polygons.
+
 ## Trying a model without editing files
 
 In the Garage, **Import .GLB Model** puts a `.glb` or `.gltf` file from your computer on the selected road vehicle until the page is reloaded.

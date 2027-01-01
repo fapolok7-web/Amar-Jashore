@@ -7,7 +7,7 @@ import { FINISH, type Finish } from './trafficPaint';
 export type WheelKind = 'car' | 'heavy' | 'scooter' | 'moto' | 'cycle';
 export interface WheelPlace { kind: WheelKind; x: number; y: number; z: number; radius: number; width: number }
 /** A tail lamp or indicator that can light up; `side` is -1 on the left. */
-export interface LampPlace { turn: boolean; side: number; x: number; y: number; z: number; w: number; h: number }
+export interface LampPlace { turn: boolean; /** One half of a police light bar. */ beacon?: boolean; side: number; x: number; y: number; z: number; w: number; h: number }
 export interface TrafficModel { body: THREE.BufferGeometry; windows?: THREE.BufferGeometry; wheels: WheelPlace[]; lamps: LampPlace[] }
 type SitterExtras = Partial<SeatPose> & { woman?: boolean; beard?: boolean };
 /** `null` is the colour the vehicle comes in. */
@@ -678,8 +678,111 @@ function motorcycle(): TrafficModel {
   return c.finish();
 }
 
+/** Thana patrol: a dark blue single-cab pickup with a black tarpaulin over the officers in the back. */
+function policePickup(): TrafficModel {
+  const c = new Coachwork();
+  const [NAVY, KHAKI, CANVAS] = [0x141d36, 0x9c8455, 0x17191c];
+  const wheels = [{ y: 0.35, z: -1.42 }];
+  c.skin({
+    stations: [
+      st(-2.3, 0.84, 0.02, 0.62, 0.7, 0.4), st(-2.25, 0.93, 0.03, 0.7, 0.79, 0.34), st(-2.05, 0.98, 0.03, 0.73, 0.82, 0.31), st(-1.6, 1.02, 0.03, 0.74, 0.83, 0.3),
+      st(-1.1, 1.06, 0.03, 0.74, 0.835, 0.3), st(-0.82, 1.32, 0.04, 0.69, 0.835, 0.3), st(-0.52, 1.58, 0.05, 0.64, 0.835, 0.3), st(-0.25, 1.64, 0.05, 0.635, 0.835, 0.3),
+      st(0.12, 1.64, 0.05, 0.635, 0.835, 0.3), st(0.2, 1.58, 0.05, 0.63, 0.83, 0.3),
+    ],
+    belt: () => 1.02, back: true, glass: [[-0.8, -0.5], [-0.46, 0.06]], screens: [[-1.1, -0.52]], gaps: [-0.98, 0.1], wheels, arch: 0.42,
+  });
+  c.slab(BLACK, FINISH.matte, 1.02, 0.17, 0.05, 0, 0.77, -2.3).headlight(0.61, 0.77, -2.27, 0.24, 0.16);
+  for (let i = 0; i < 4; i++) c.box(0x3a3e42, FINISH.matte, 1.0, 0.012, 0.05, 0, 0.71 + i * 0.04, -2.31);
+  c.slab(STEEL, FINISH.chrome, 1.62, 0.13, 0.1, 0, 0.48, -2.34, 0.04).plate(0.5, 0.11, 0.48, -2.4);
+  // Wire guard over the windscreen
+  for (let i = 0; i <= 6; i++) c.tube(BLACK, FINISH.matte, 0.006, [-0.66 + i * 0.22, 1.12, -1.1], [-0.62 + i * 0.207, 1.64, -0.55]);
+  for (let i = 0; i <= 4; i++) c.tube(BLACK, FINISH.matte, 0.006, [-0.66, 1.12 + i * 0.13, -1.1 + i * 0.1375], [0.66, 1.12 + i * 0.13, -1.1 + i * 0.1375]);
+  // Load bed
+  c.box(TRIM, FINISH.matte, 1.5, 0.1, 2.3, 0, 0.6, 1.4).box(0x2b2d30, FINISH.matte, 1.6, 0.03, 2.2, 0, 0.7, 1.4).box(0x08090a, FINISH.matte, 1.2, 0.3, 1.0, 0, 0.42, 1.4);
+  c.slab(null, FINISH.paint, 1.66, 0.42, 0.06, 0, 0.86, 0.29).slab(null, FINISH.paint, 1.66, 0.42, 0.06, 0, 0.86, 2.5);
+  for (const side of [-1, 1]) {
+    c.slab(null, FINISH.paint, 0.06, 0.42, 2.26, side * 0.83, 0.86, 1.4).box(BLACK, FINISH.matte, 0.03, 0.03, 2.2, side * 0.865, 0.72, 1.4);
+    c.slab(null, FINISH.paint, 0.2, 0.05, 0.86, side * 0.79, 0.75, 1.42, 0.02).box(BLACK, FINISH.matte, 0.16, 0.24, 0.03, side * 0.76, 0.42, 1.95);
+    c.box(0x4a3a2a, FINISH.matte, 0.34, 0.05, 1.9, side * 0.6, 1.0, 1.42);
+    c.slab(null, FINISH.paint, 0.15, 0.14, 0.08, side * 0.95, 1.13, -0.84, 0.03).box(0xb8c6cf, FINISH.chrome, 0.12, 0.1, 0.01, side * 0.95, 1.13, -0.795);
+    c.slab(BLACK, FINISH.matte, 0.03, 0.035, 0.15, side * 0.858, 0.94, -0.02, 0.012);
+    for (const z of [-1.42, 1.42]) c.wheel('car', side * 0.74, z, 0.35, 0.21);
+    for (const z of [0.34, 1.4, 2.46]) c.tube(0x3a3e42, FINISH.matte, 0.016, [side * 0.8, 1.05, z], [side * 0.8, 1.82, z], [side * 0.5, 1.95, z], [0, 1.99, z]);
+  }
+  // Tarpaulin over three hoops, sagging between them, rolled up at the back
+  const sheet = new THREE.PlaneGeometry(1, 1, 14, 8);
+  const p = sheet.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const [u, v] = [p.getX(i) + 0.5, p.getY(i) + 0.5];
+    const a = (u - 0.5) * 2;
+    const sag = Math.abs(Math.sin(v * Math.PI * 2)) * 0.025;
+    const over = THREE.MathUtils.smoothstep(Math.abs(a), 0.35, 0.62);
+    const x = Math.sign(a) * Math.min(0.85, Math.abs(a) * 1.5);
+    const y = Math.abs(a) < 0.6 ? 2.02 - 0.16 * over - sag : 1.84 - (Math.abs(a) - 0.6) / 0.4 * 0.84;
+    p.setXYZ(i, x - Math.sign(a) * sag * over, y, 0.24 + v * 2.26);
+  }
+  sheet.computeVertexNormals();
+  const under = sheet.clone();
+  under.index!.array.reverse();
+  under.computeVertexNormals();
+  c.add(sheet, CANVAS).add(under.translate(0, -0.012, 0), 0x0c0d0f);
+  c.tube(CANVAS, FINISH.matte, 0.045, [-0.78, 1.84, 2.5], [-0.45, 1.95, 2.5], [0.45, 1.95, 2.5], [0.78, 1.84, 2.5]);
+  // Four officers on the benches, facing each other
+  for (const side of [-1, 1]) for (const [i, z] of [0.95, 1.95].entries()) {
+    seatedPerson({ shirt: NAVY, pants: KHAKI, skin: SKIN[(i + (side > 0 ? 1 : 0)) % 3], helmet: true }, { reach: 0.34, lean: -0.05, hands: 0.12, seat: 1.3, shin: -1.3, size: 0.92 },
+      (geometry, tint) => c.add(geometry.rotateY(side * Math.PI / 2).translate(side * 0.62, 1.08, z), tint));
+  }
+  c.dash(1.02, -0.72, 1.3, 0.36).seat(0.36, 0.68, -0.18).seat(-0.36, 0.68, -0.18);
+  c.sitter(0.36, 0.68, -0.2, NAVY, KHAKI, 1, 0.36, -0.06, DRIVING).sitter(-0.36, 0.68, -0.2, NAVY, KHAKI, 0, 0.24, -0.06, { ...DRIVING, hands: 0.08 });
+  c.slab(STEEL, FINISH.chrome, 1.1, 0.03, 0.2, 0, 1.69, -0.2, 0.01).slab(0x15306e, FINISH.glass, 0.5, 0.11, 0.2, -0.28, 1.76, -0.2, 0.04).slab(0x6e1519, FINISH.glass, 0.5, 0.11, 0.2, 0.28, 1.76, -0.2, 0.04);
+  for (const side of [-1, 1]) c.lamps.push({ turn: false, beacon: true, side, x: side * 0.28, y: 1.76, z: -0.2, w: 0.52, h: 0.125 });
+  c.lamp(RED, 0.1, 0.16, 0.74, 0.62, 2.53, 0.05).lamp(AMBER, 0.1, 0.07, 0.62, 0.62, 2.53, 0.05).lamp(AMBER, 0.1, 0.06, 0.66, 0.6, -2.29, 0.06).plate(0.46, 0.11, 0.6, 2.545);
+  return c.finish();
+}
+
+const signMaterial = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+let signs: THREE.BufferGeometry | undefined;
+
+/** The white lettering of the patrol pickup. */
+export function policeSigns(): THREE.Mesh {
+  if (!signs) {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [512, 256];
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#f2f4f2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 62px "Noto Sans Bengali", "Nirmala UI", Vrinda, sans-serif';
+    ctx.fillText('কোতোয়ালি থানা, যশোর', 256, 64, 490);
+    ctx.font = '700 92px "Noto Sans Bengali", "Nirmala UI", Vrinda, sans-serif';
+    ctx.fillText('পুলিশ', 128, 192, 240);
+    ctx.font = '800 76px Arial, sans-serif';
+    ctx.fillText('POLICE', 384, 192, 244);
+    signMaterial.map = new THREE.CanvasTexture(canvas);
+    signMaterial.map.colorSpace = THREE.SRGBColorSpace;
+    signMaterial.map.anisotropy = 4;
+    const sign = (w: number, h: number, [u0, v0, u1, v1]: [number, number, number, number], yaw: number, x: number, y: number, z: number) => {
+      const plane = new THREE.PlaneGeometry(w, h);
+      const uv = plane.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
+      return plane.rotateY(yaw).translate(x, y, z);
+    };
+    const [thana, bangla, english] = [[0, 0.5, 1, 1], [0, 0, 0.5, 0.5], [0.5, 0, 1, 0.5]] as [number, number, number, number][];
+    signs = mergeGeometries([
+      ...[-1, 1].flatMap((side) => [
+        sign(0.86, 0.215, thana, side * Math.PI / 2, side * 0.862, 0.72, -0.44), sign(0.9, 0.45, english, side * Math.PI / 2, side * 0.865, 0.9, 1.4),
+        sign(1.1, 0.55, bangla, side * Math.PI / 2, side * 0.858, 1.42, 1.4),
+      ]),
+      sign(0.9, 0.45, english, 0, 0, 0.87, 2.535),
+    ])!;
+  }
+  const mesh = new THREE.Mesh(signs, signMaterial);
+  mesh.userData.sign = true;
+  return mesh;
+}
+
 export const HAND_BUILT = {
-  sedan: saloon, suv, van: () => microbus(), ambulance: () => microbus(true), truck: lorry, bus: coach, cng: autoRickshaw, easybike: easyBike, rickshaw: cycleRickshaw, bike: motorcycle,
+  police: policePickup, sedan: saloon, suv, van: () => microbus(), ambulance: () => microbus(true), truck: lorry, bus: coach, cng: autoRickshaw, easybike: easyBike, rickshaw: cycleRickshaw, bike: motorcycle,
 };
 
 /** One wheel of radius 1 and width 1 around the X axis. */
