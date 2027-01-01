@@ -23,6 +23,10 @@ import { arabpurRoadExtras } from '../src/world/arabpurRoad';
 import { airportRoadExtras } from '../src/world/airportRoad';
 import { bypassRoadExtras } from '../src/world/bypassRoad';
 import { chanchraRoadExtras } from '../src/world/chanchraRoad';
+import { rnRoadExtras } from '../src/world/rnRoad';
+import { moniharExtras } from '../src/world/monihar';
+import { newMarketRoadExtras } from '../src/world/newMarketRoad';
+import { railRoadExtras } from '../src/world/railRoad';
 import { daratanaExtras } from '../src/world/daratana';
 import { mujibRoadWalls } from '../src/world/mujibRoad';
 import { LandmarkLayer, LANDMARKS, NEW_TERMINAL } from '../src/world/landmarks';
@@ -73,7 +77,7 @@ for (const footprint of city.colliderGrid.footprints) {
 
 // Every landmark still stands on its mapped plot, and nothing of it hangs low over a road
 let landmarkTriangles = 0;
-const walls = [...mujibRoadWalls(projection), ...daratanaExtras(projection), ...jailRoadExtras(projection), ...jailRoadEastExtras(projection), ...palbariRoadExtras(projection), ...arabpurRoadExtras(projection), ...airportRoadExtras(projection), ...bypassRoadExtras(projection), ...chanchraRoadExtras(projection)].map(({ id, landmark }) => [id, landmark] as const);
+const walls = [...mujibRoadWalls(projection), ...daratanaExtras(projection), ...jailRoadExtras(projection), ...jailRoadEastExtras(projection), ...palbariRoadExtras(projection), ...arabpurRoadExtras(projection), ...airportRoadExtras(projection), ...bypassRoadExtras(projection), ...chanchraRoadExtras(projection), ...rnRoadExtras(projection), ...moniharExtras(projection), ...railRoadExtras(projection), ...newMarketRoadExtras(projection)].map(({ id, landmark }) => [id, landmark] as const);
 for (const [id, landmark] of [...Object.entries(LANDMARKS), [NEW_TERMINAL.id, NEW_TERMINAL.landmark] as const, ...walls]) {
   const footprint = city.colliderGrid.footprints.find((item) => item.id === id);
   assert(footprint, `Landmark ${id} is on the map`);
@@ -90,7 +94,7 @@ for (const [id, landmark] of [...Object.entries(LANDMARKS), [NEW_TERMINAL.id, NE
     }
   }
 }
-assert(landmarkTriangles < 450_000, `Landmarks stay light: ${landmarkTriangles} triangles`);
+assert(landmarkTriangles < 800_000, `Landmarks stay light: ${landmarkTriangles} triangles`);
 console.log(`landmarks: ${Object.keys(LANDMARKS).length + 1}, ${Math.round(landmarkTriangles)} triangles`);
 
 const streets = buildStreetScene(trafficRoads, roadGrid, city.colliderGrid, places);

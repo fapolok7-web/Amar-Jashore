@@ -83,7 +83,8 @@ export class WorldPropsManager {
     private readonly buildings: BuildingSpatialGrid, private readonly roads: RoadSpatialGrid,
     reservedPlots: readonly Point2D[][] = [], obstacles?: ObstacleIndex, private readonly water?: WaterIndex,
     ponds: readonly Point2D[][] = [], private readonly cultivated: (x: number, z: number) => boolean = () => false,
-    known: readonly (Point2D & { kind: TreeKind; size: number })[] = [],
+    /** Trees known to stand somewhere; `paved` ones on a pavement, as between two carriageways. */
+    known: readonly (Point2D & { kind: TreeKind; size: number; paved?: boolean })[] = [],
   ) {
     this.group.name = 'Jashore vegetation and pedestrians';
     const points: TreePoint[] = [];
@@ -109,11 +110,11 @@ export class WorldPropsManager {
     }
     const plantedArea = (point: Point2D) => (reserved.get(`${Math.floor(point.x / 32)},${Math.floor(point.z / 32)}`) ?? [])
       .some((plot) => pointInPolygon(point, plot));
-    const plant = (point: Point2D, species: TreeKind[], own?: number) => {
+    const plant = (point: Point2D, species: TreeKind[], own?: number, paved = false) => {
       if (points.length >= MAX_TREES) return;
       const cx = Math.floor(point.x / 7);
       const cz = Math.floor(point.z / 7);
-      if (plantedArea(point) || (own === undefined && this.cultivated(point.x, point.z)) || roads.blocksPlacement(point, 0.88) || water?.contains(point.x, point.z, 1.1) ||
+      if (plantedArea(point) || (own === undefined && this.cultivated(point.x, point.z)) || roads.blocksPlacement(point, paved ? 0.6 : 0.88, !paved) || water?.contains(point.x, point.z, 1.1) ||
           buildings.blocksPlacement(point, 1.7)) return;
       for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) {
         if ((treeGrid.get(`${x},${z}`) ?? []).some((p) => Math.hypot(p.x - point.x, p.z - point.z) < 6.4)) return;
@@ -129,7 +130,7 @@ export class WorldPropsManager {
       obstacles?.addPost(point.x, point.z, TREE_SHAPE[type].trunk * tree.size, 3);
     };
 
-    for (const tree of known) plant(tree, [tree.kind], tree.size);
+    for (const tree of known) plant(tree, [tree.kind], tree.size, tree.paved);
 
     const garden = new StreetInstances();
     const shrub = this.treeModels.mango.leaves.clone();

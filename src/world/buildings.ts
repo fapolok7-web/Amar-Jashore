@@ -16,6 +16,10 @@ import { arabpurRoadExtras } from './arabpurRoad';
 import { airportRoadExtras } from './airportRoad';
 import { bypassRoadExtras } from './bypassRoad';
 import { chanchraRoadExtras } from './chanchraRoad';
+import { rnRoadExtras } from './rnRoad';
+import { moniharExtras } from './monihar';
+import { newMarketRoadExtras } from './newMarketRoad';
+import { railRoadExtras } from './railRoad';
 import { MUJIB_ROAD_HEIGHTS, mujibRoadWalls } from './mujibRoad';
 import { buildCitySigns, buildCommercialFrontages, restrictMeshes, type CitySign, type CommercialSite } from './commercial';
 
@@ -423,7 +427,7 @@ export function buildBuildingMesh(
     }
   }
 
-  for (const { id, landmark, outline } of [...mujibRoadWalls(projection), ...daratanaExtras(projection), ...jailRoadExtras(projection), ...jailRoadEastExtras(projection), ...palbariRoadExtras(projection), ...arabpurRoadExtras(projection), ...airportRoadExtras(projection), ...bypassRoadExtras(projection), ...chanchraRoadExtras(projection)]) {
+  for (const { id, landmark, outline } of [...mujibRoadWalls(projection), ...daratanaExtras(projection), ...jailRoadExtras(projection), ...jailRoadEastExtras(projection), ...palbariRoadExtras(projection), ...arabpurRoadExtras(projection), ...airportRoadExtras(projection), ...bypassRoadExtras(projection), ...chanchraRoadExtras(projection), ...rnRoadExtras(projection), ...moniharExtras(projection), ...railRoadExtras(projection), ...newMarketRoadExtras(projection)]) {
     if (roads.footprintConflicts(outline) || colliderGrid.footprintConflicts(outline, 0.02)) continue;
     const { left, right, top, bottom } = boundsOf(outline);
     colliderGrid.insert({

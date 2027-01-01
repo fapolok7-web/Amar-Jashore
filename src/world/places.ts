@@ -227,7 +227,8 @@ export class PlaceMarkersManager {
       const dx = p.x - playerX;
       const dz = p.z - playerZ;
       const dSq = dx * dx + dz * dz;
-      if (dSq <= maxDistSq) {
+      // The cinema carries its own name in red; a board would float over its round windows
+      if (dSq <= maxDistSq && !/Monihar Cinema/i.test(p.name)) {
         nearby.push({ place: p, distSq: dSq });
       }
     }

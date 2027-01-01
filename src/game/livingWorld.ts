@@ -267,14 +267,24 @@ export class LivingWorldManager {
     const parts = new StreetInstances(obstacles, /gate pillar|museum hall|pedestal|sandbags|carriage|booth|berm|station platform/);
     const cube = new THREE.BoxGeometry(1, 1, 1);
 
-    // 1. Jashore Junction Railway Station (-655.3, 1738.7) — Platform, Crowd & Animated Train
-    this.stationCenter = { x: -655.3, z: 1738.7 };
+    // 1. Jashore Junction Railway Station: platform, crowd and the train, which runs on the mapped second track
+    this.stationCenter = { x: -602.5, z: 1797.4 };
     const railPts: Point2D[] = [
-      { x: -1114.5, z: 1517.4 },
-      { x: -936.5, z: 1614.1 },
-      { x: -804.3, z: 1688.7 },
-      { x: -655.3, z: 1738.7 },
-      { x: -372.0, z: 1920.5 },
+      { x: -1114.3, z: 1517.0 },
+      { x: -1069.2, z: 1542.9 },
+      { x: -1034.2, z: 1561.8 },
+      { x: -1003.1, z: 1581.8 },
+      { x: -966.1, z: 1602.7 },
+      { x: -847.9, z: 1666.4 },
+      { x: -820.9, z: 1681.4 },
+      { x: -804.8, z: 1688.3 },
+      { x: -664.6, z: 1764.0 },
+      { x: -540.4, z: 1830.8 },
+      { x: -507.3, z: 1847.7 },
+      { x: -372.1, z: 1920.4 },
+      { x: -351.1, z: 1928.4 },
+      { x: -318.0, z: 1946.3 },
+      { x: -112.7, z: 2055.8 },
     ];
     this.railPath = railPts;
     let acc = 0;
@@ -285,27 +295,12 @@ export class LivingWorldManager {
     }
     this.railTotalLen = acc;
 
-    const stYaw = Math.atan2(-372.0 - -804.3, 1920.5 - 1688.7);
+    const stYaw = Math.atan2(0.878, 0.479);
     const platMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.88 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.55 });
-    // Between the station's arcade and the rails
-    const px = -654.2;
-    const pz = 1764.4;
-    parts.add('station platform', cube, platMat, px, 0.35, pz, 4.4, 0.7, 96, stYaw);
-    parts.add('station canopy', cube, canopyMat, px, 4.1, pz, 4.4, 0.18, 84, stYaw);
-
-    addDoubleFacedSign(
-      this.group,
-      px,
-      5.4,
-      pz,
-      stYaw + Math.PI / 2,
-      11,
-      2.2,
-      'JASHORE RAILWAY STATION',
-      'যশোর রেলওয়ে স্টেশন',
-      '#134e4a',
-    );
+    // The island platform beyond the second track; its roof stands in railRoad.ts
+    const px = -604.3;
+    const pz = 1800.8;
+    parts.add('station platform', cube, platMat, px, 0.35, pz, 4.3, 0.7, 139, stYaw);
 
     for (let c = 0; c < 5; c++) {
       const car = buildTrainCar(c === 0);
@@ -317,7 +312,7 @@ export class LivingWorldManager {
     const dirZ = Math.cos(stYaw);
     for (let i = 0; i < 32; i++) {
       const along = ((i / 31) - 0.5) * 44;
-      const across = ((i % 3) - 1) * 1.4;
+      const across = ((i % 3) - 1) * 0.9;
       const bx = px + dirX * along + Math.cos(stYaw) * across;
       const bz = pz + dirZ * along - Math.sin(stYaw) * across;
       const id = this.crowd.add(townsperson(i + 3));
@@ -640,7 +635,7 @@ export class LivingWorldManager {
   update(totalTime: number, playerX: number, playerZ: number): void {
     // 1. Train along rail corridor
     const cycle = totalTime % 46;
-    const stationDist = this.railTotalLen * 0.52;
+    const stationDist = this.railTotalLen * 0.542;
     let headDist = stationDist;
     let trainStopped = false;
     let dir = 1;

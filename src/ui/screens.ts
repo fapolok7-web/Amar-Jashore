@@ -710,12 +710,13 @@ export class GameScreens {
             Map data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${s.osmAttribution}</a>
           </p>
           <p class="osm-about-link">
-            Mujib Road, Daratana, Jail Road, Palbari Road, Arabpur Road, bypass and Chanchra Road buildings modelled after street photos by <a href="https://www.mapillary.com/app/user/Shafayat_808" target="_blank" rel="noopener noreferrer">Shafayat_808</a>,
+            Mujib Road, Daratana, Jail Road, Palbari Road, Arabpur Road, bypass, Chanchra Road, RN Road, Monihar crossing, Rail Road, station and New Market bypass buildings modelled after street photos by <a href="https://www.mapillary.com/app/user/Shafayat_808" target="_blank" rel="noopener noreferrer">Shafayat_808</a>,
             <a href="https://www.mapillary.com/app/user/mozammel" target="_blank" rel="noopener noreferrer">mozammel</a>
             and <a href="https://www.mapillary.com/app/user/SamsulArafin" target="_blank" rel="noopener noreferrer">SamsulArafin</a>
             on <a href="https://www.mapillary.com" target="_blank" rel="noopener noreferrer">Mapillary</a>,
             <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>; BAF Museum gate after photos by
-            <a href="https://commons.wikimedia.org/wiki/Category:Jashore_Airport" target="_blank" rel="noopener noreferrer">Srabony56</a> on Wikimedia Commons, CC BY-SA 4.0
+            <a href="https://commons.wikimedia.org/wiki/Category:Jashore_Airport" target="_blank" rel="noopener noreferrer">Srabony56</a> , Jashore Junction after a photo by <a href="https://commons.wikimedia.org/wiki/File:%E0%A6%AF%E0%A6%B6%E0%A7%8B%E0%A6%B0_%E0%A6%9C%E0%A6%82%E0%A6%B6%E0%A6%A8.jpg" target="_blank" rel="noopener noreferrer">Reaid Hossain</a> and Monihar cinema after a photo by
+            <a href="https://commons.wikimedia.org/wiki/File:Front_view_of_Monihar_Cinema_Hall.jpg" target="_blank" rel="noopener noreferrer">Emonkhan</a> on Wikimedia Commons, CC BY-SA 4.0
           </p>
           <p class="osm-about-link">
             Aircraft: <a href="https://sketchfab.com/3d-models/mig-29-fighter-jet-free-0a21787096244220b246ec8747e7b09c" target="_blank" rel="noopener noreferrer">MiG-29 - Fighter Jet - Free</a>

@@ -13,6 +13,8 @@ export interface SignStyle {
   poster?: number;
   /** Edge around the letters, for those standing free. */
   outline?: string;
+  /** Painted at half the size, to save room on the sheet. */
+  small?: boolean;
 }
 
 /** A wall seen from outside: u runs to the viewer's right, y up, d out of the wall. */
@@ -61,9 +63,9 @@ export class SignAtlas {
     return place;
   }
 
-  private paint({ title, subtitle, background, color, poster, outline }: SignStyle, aspect: number): [number, number, number, number] {
+  private paint({ title, subtitle, background, color, poster, outline, small }: SignStyle, aspect: number): [number, number, number, number] {
     const { ctx } = this;
-    let h = poster === undefined ? 92 : 116;
+    let h = small ? 46 : poster === undefined ? 92 : 116;
     let w = Math.round(h * aspect);
     if (w > 820) [w, h] = [820, Math.round(820 / aspect)];
     let shelf = this.shelves.find((row) => row.height >= h && row.height < h * 1.3 && row.x + w <= ATLAS_W);
@@ -130,12 +132,24 @@ export function inset(outline: readonly Point2D[], distance: number): Point2D[] 
   });
 }
 
+const TONES = new Map<number, THREE.Color>();
+/** Paint as the renderer wants it; the conversion is dear and the same few hundred colours come back all the time. */
+function toneOf(color: number): THREE.Color {
+  let tone = TONES.get(color);
+  if (!tone) TONES.set(color, tone = new THREE.Color(color));
+  return tone;
+}
+function scaled<T extends Int8Array | Uint16Array>(out: T, values: readonly number[], by: number): T {
+  for (let i = 0; i < values.length; i++) out[i] = Math.round(values[i] * by);
+  return out;
+}
+
 /** Collects the parts of one landmark. */
 export class LandmarkKit {
   readonly faces: Face[];
   private readonly surfaces = new Map<Finish, Surface>();
   private readonly signs = { positions: [] as number[], normals: [] as number[], uv: [] as number[], index: [] as number[] };
-  private readonly tone = new THREE.Color();
+  private tone = new THREE.Color();
 
   constructor(readonly outline: readonly Point2D[], private readonly atlas: SignAtlas) {
     this.faces = LandmarkKit.facesOf(outline);
@@ -170,17 +184,16 @@ export class LandmarkKit {
   /** Four corners, anticlockwise as seen from the front. */
   quad(corners: number[][], color: number, finish: Finish = 'plaster'): void {
     const [a, b, c, d] = corners;
-    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const l = Math.hypot(n[0], n[1], n[2]) || 1;
-    const out = this.surface(finish);
-    this.tone.set(color);
-    out.positions.push(...a, ...b, ...c, ...a, ...c, ...d);
-    for (let i = 0; i < 6; i++) {
-      out.normals.push(n[0] / l, n[1] / l, n[2] / l);
-      out.colors.push(this.tone.r, this.tone.g, this.tone.b);
-    }
+    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    let [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    const { positions, normals, colors } = this.surface(finish);
+    const { r, g, b: blue } = toneOf(color);
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    colors.push(r, g, blue, r, g, blue, r, g, blue, r, g, blue, r, g, blue, r, g, blue);
   }
 
   private at(face: Face, u: number, y: number, d: number): number[] {
@@ -209,7 +222,7 @@ export class LandmarkKit {
     const turn = new THREE.Matrix3().getNormalMatrix(matrix);
     const v = new THREE.Vector3();
     const out = this.surface(finish);
-    this.tone.set(color);
+    this.tone = toneOf(color);
     for (let i = 0; i < position.count; i++) {
       if (skipBack && normal.getZ(i) < -0.9) continue;
       v.fromBufferAttribute(position, i).applyMatrix4(matrix);
@@ -242,7 +255,7 @@ export class LandmarkKit {
   slab(outline: readonly Point2D[], y0: number, y1: number, color: number, finish: Finish = 'plaster', underside = true): void {
     const triangles = THREE.ShapeUtils.triangulateShape(outline.map(({ x, z }) => new THREE.Vector2(x, z)), []);
     const out = this.surface(finish);
-    this.tone.set(color);
+    this.tone = toneOf(color);
     for (const [a, b, c] of triangles) {
       const [p, q, r] = [outline[a], outline[b], outline[c]];
       const up = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z) > 0;
@@ -300,8 +313,8 @@ export class LandmarkKit {
     for (const [finish, { positions, normals, colors }] of this.surfaces) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(normals, (n) => Math.round(n * 127)), 3, true));
-      geometry.setAttribute('color', new THREE.BufferAttribute(Uint16Array.from(colors, (c) => Math.round(c * 65535)), 3, true));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(scaled(new Int8Array(normals.length), normals, 127), 3, true));
+      geometry.setAttribute('color', new THREE.BufferAttribute(scaled(new Uint16Array(colors.length), colors, 65535), 3, true));
       const mesh = new THREE.Mesh(geometry, materials[finish]);
       mesh.name = `landmark ${finish}`;
       mesh.castShadow = finish !== 'glass';

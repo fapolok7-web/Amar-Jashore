@@ -15,6 +15,10 @@ import { palbariRoadPaving, palbariRoadTrees } from './world/palbariRoad';
 import { MUSEUM_GROUND } from './world/airportRoad';
 import { bypassRoadPaving, bypassRoadTrees } from './world/bypassRoad';
 import { buildChanchraDivider, chanchraRoadPaving, chanchraRoadTrees } from './world/chanchraRoad';
+import { rnRoadPaving, rnRoadTrees } from './world/rnRoad';
+import { moniharPaving, moniharTrees } from './world/monihar';
+import { newMarketRoadPaving, newMarketRoadTrees } from './world/newMarketRoad';
+import { railRoadPaving, railRoadTrees } from './world/railRoad';
 import { arabpurRoadPaving, arabpurRoadTrees } from './world/arabpurRoad';
 import { mujibRoadTrees } from './world/mujibRoad';
 import { ArmyDrill, towardsAirport } from './game/armyDrill';
@@ -415,6 +419,10 @@ async function bootstrap() {
   const arabpurRoadBare = arabpurRoadPaving(projection);
   const bypassRoadBare = bypassRoadPaving(projection);
   const chanchraRoadBare = chanchraRoadPaving(projection);
+  const rnRoadBare = rnRoadPaving(projection);
+  const moniharBare = moniharPaving(projection);
+  const railRoadBare = railRoadPaving(projection);
+  const newMarketBare = newMarketRoadPaving(projection);
   const worldProps = new WorldPropsManager(
     data.parks,
     trafficRoads,
@@ -425,8 +433,8 @@ async function bootstrap() {
     obstacles,
     water,
     data.waterways.filter((way) => way.isArea).map((way) => way.coords.map(([lat, lon]) => projection.project(lat, lon))),
-    (x, z) => onRunway(runway, x, z, 1) || aprons.some((apron) => pointInPolygon({ x, z }, apron)) || farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
-    [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection), ...chanchraRoadTrees(projection)],
+    (x, z) => onRunway(runway, x, z, 1) || aprons.some((apron) => pointInPolygon({ x, z }, apron)) || farms.contains(x, z) || bare(x, z) || jailRoadBare(x, z) || jailRoadEastBare(x, z) || palbariRoadBare(x, z) || arabpurRoadBare(x, z) || bypassRoadBare(x, z) || chanchraRoadBare(x, z) || rnRoadBare(x, z) || moniharBare(x, z) || railRoadBare(x, z) || newMarketBare(x, z) || drill.contains(x, z) || shops.some((shop) => onPlot(shop, x, z, 1.5)),
+    [...mujibRoadTrees(projection), ...daratanaTrees(projection), ...jailRoadTrees(projection), ...jailRoadEastTrees(projection), ...palbariRoadTrees(projection), ...arabpurRoadTrees(projection), ...bypassRoadTrees(projection), ...chanchraRoadTrees(projection), ...rnRoadTrees(projection), ...moniharTrees(projection), ...railRoadTrees(projection), ...newMarketRoadTrees(projection)],
   );
   worldProps.bake(renderer);
   scene.add(worldProps.group);

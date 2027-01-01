@@ -12,6 +12,10 @@ import { ARABPUR_ROAD } from './arabpurRoad';
 import { AIRPORT_ROAD } from './airportRoad';
 import { BYPASS_ROAD } from './bypassRoad';
 import { CHANCHRA_ROAD } from './chanchraRoad';
+import { RN_ROAD } from './rnRoad';
+import { MONIHAR } from './monihar';
+import { NEW_MARKET_ROAD } from './newMarketRoad';
+import { RAIL_ROAD } from './railRoad';
 import { inset, landmarkMaterials, LandmarkKit, SignAtlas, type Face } from './landmarkKit';
 
 /**
@@ -115,72 +119,6 @@ function collectorate(kit: LandmarkKit): void {
     { title: 'জেলা প্রশাসকের কার্যালয়, যশোর', subtitle: 'JASHORE COLLECTORATE', background: '#143b2f', color: '#fff4d8' });
 }
 
-/** Monihar cinema: a white band with round openings above a screen of fins, and the red name. */
-function monihar(kit: LandmarkKit): void {
-  const CREAM = 0xf0eadb;
-  const BRICK = 0x96452f;
-  const front = kit.facing(-0.63, 0.78);
-  const L = front.length;
-  kit.slab(kit.outline, 0, 15.2, BRICK, 'brick', false);
-  for (const face of kit.faces) {
-    if (face === front) continue;
-    kit.box(face, 0, face.length, 14.6, 15.8, -0.3, 0.12, CREAM);
-    kit.box(face, 0, face.length, 4.6, 5.0, 0, 0.14, CREAM);
-    ribbons(kit, face, { floors: [1.2], head: 2.4, bay: 6.4, pier: 2.6, frame: 0xcfc6b4, depth: 0 });
-    for (let u = 3.2; u < face.length - 1; u += 6.4) kit.box(face, u - 0.35, u + 0.35, 0, 14.6, 0, 0.22, 0xb9a98f);
-  }
-  // Ground floor shops under a long canopy
-  const bay = (L - 0.8) / 9;
-  const shutters = [0x3f6f8f, 0x7b8288, 0x2f7a5a, 0x8b8f92, 0xa8763a];
-  for (let i = 0; i < 9; i++) {
-    const u = 0.4 + i * bay;
-    // Every third shop is closed; the others stand open with their stock inside
-    if (i % 3 === 1) for (let y = 0; y < 3; y += 0.3) kit.box(front, u, u + bay, y, y + 0.24, 0, 0.1, shutters[i % 5]);
-    else {
-      kit.pane(front, u, u + bay, 0, 3, 0.04, i === 3 || i === 5 ? 0x4b3b30 : 0x57504a, 'plaster');
-      for (let row = 0; row < 4; row++) for (let k = 0; k < 6; k++) {
-        kit.pane(front, u + 0.5 + k * bay * 0.14, u + 0.5 + k * bay * 0.14 + 0.45, 0.5 + row * 0.6, 0.95 + row * 0.6, 0.06, [0xc9572f, 0xe2b04a, 0x4e8a9c, 0xd9d2bf, 0x7f9a52][(i * 3 + row * 2 + k) % 5], 'plaster');
-      }
-    }
-    kit.box(front, u, u + bay, 3, 3.6, 0, 0.16, shutters[(i + 2) % 5]);
-  }
-  for (let u = 0.4; u <= L; u += (L - 0.8) / 9) kit.box(front, u - 0.22, u + 0.22, 0, 3.6, 0, 0.35, 0xcdbfa6);
-  kit.box(front, 0, L, 3.6, 4.75, 0, 1.15, 0xa51d23);
-  // Fins in front of a dark wall
-  kit.pane(front, 2, L - 2, 4.75, 12.8, 0.04, 0x30363a, 'plaster');
-  for (let u = 2.2; u < L - 2; u += 0.62) kit.box(front, u - 0.09, u + 0.09, 4.75, 12.8, 0.05, 0.62, CREAM);
-  // The band
-  const bend = (u: number) => 0.35 + 0.75 * Math.sin(Math.PI * Math.min(1, Math.max(0, u / L)));
-  const band = new THREE.Shape();
-  const steps = 28;
-  band.moveTo(0, 12.6);
-  for (let i = 1; i <= steps; i++) band.lineTo(L * i / steps, 12.6);
-  for (let i = steps; i >= 0; i--) band.lineTo(L * i / steps, 17.6);
-  for (let i = 0; i < 7; i++) {
-    const hole = new THREE.Path();
-    hole.absarc(L * (0.11 + i * 0.13), 15.1, 1.35, 0, Math.PI * 2, true);
-    band.holes.push(hole);
-    const ring = Array.from({ length: 11 }, (_, k) => [Math.cos(Math.PI * k / 10), Math.sin(Math.PI * k / 10)]);
-    const cu = L * (0.11 + i * 0.13);
-    kit.plate(front, new THREE.Shape([...ring.map(([c, s]) => new THREE.Vector2(cu + c * 1.75, 15.35 + s * 1.75)),
-      ...ring.reverse().map(([c, s]) => new THREE.Vector2(cu + c * 1.5, 15.35 + s * 1.5))]), 0.3, 0.42, CREAM, 'plaster', bend);
-  }
-  kit.plate(front, band, 0, 0.32, CREAM, 'plaster', bend);
-  kit.pane(front, 0.2, L - 0.2, 12.6, 17.4, -0.6, 0x4a3b33, 'plaster');
-  kit.box(front, 0, L, 17.3, 17.6, -2.4, 0.3, CREAM);
-  for (const u of [0, L - 0.3]) kit.box(front, u, u + 0.3, 12.6, 17.4, -2.4, 0.4, CREAM);
-  // Hoardings on the roof, held by struts
-  for (const [u0, u1, poster] of [[2, 15, 1], [18, 27, 0], [30, 41, 2]]) {
-    kit.box(front, u0, u1, 18.6, 23.4, -1.6, -1.4, 0x7d8286);
-    for (let u = u0 + 0.6; u < u1; u += 2.4) kit.box(front, u - 0.06, u + 0.06, 17.4, 18.7, -1.6, -1.48, 0x54585c);
-    kit.sign(front, u0 + 0.1, u1 - 0.1, 18.7, 23.3, -1.36, { title: ['শুভ মুক্তি', 'আসিতেছে', 'মণিহার সিনেপ্লেক্স'][poster], color: '#fff6da', poster });
-  }
-  kit.sign(front, 3, 15, 8.4, 12.2, 0.68, { title: 'চলিতেছে', color: '#ffe9a8', poster: 0 });
-  kit.sign(front, 17, 35, 5.2, 8.6, 0.68, { title: 'এ সপ্তাহের ছবি', color: '#ffffff', poster: 1 });
-  kit.sign(front, 16, 34, 8.8, 12.6, 0.72, { title: 'মণিহার', color: '#d8221f', outline: '#fff4e0' });
-  kit.sign(front, 1, L - 1, 3.72, 4.65, 1.17, { title: 'মণিহার সিনেমা হল  •  MONIHAR CINEMA HALL  •  ক্যাফে মণিহার', color: '#fff3d2' });
-}
-
 /** The old brick station with its long arcade, and the cream two-storey middle. */
 function station(kit: LandmarkKit): void {
   const BRICK = 0x9b4a35;
@@ -222,6 +160,9 @@ function station(kit: LandmarkKit): void {
   }
   kit.box(town, mid - 7, mid + 7, 3.9, 4.25, 0, 1.6, CREAM);
   kit.sign(town, mid - 9, mid + 9, 4.35, 6.2, 0.55, { title: 'যশোর জংশন', subtitle: 'JASHORE JUNCTION', background: '#f2c21b', color: '#17150f' });
+  // Roof over the edge of the first platform
+  kit.box(rails, rails.length * 0.12, rails.length * 0.88, 4.3, 4.45, 0, 1.3, 0x3f7f9a, 'tin');
+  kit.box(rails, rails.length * 0.12, rails.length * 0.88, 4.1, 4.6, 1.3, 1.38, 0x2f7f9a, 'tin');
   kit.sign(rails, rails.length / 2 + 30, rails.length / 2 + 42, 4.2, 5.7, 0.35, { title: 'যশোর জংশন', subtitle: 'JASHORE JUNCTION', background: '#f2c21b', color: '#17150f' });
 }
 
@@ -512,7 +453,6 @@ function educationBoard(kit: LandmarkKit): void {
 
 export const LANDMARKS: Record<string, Landmark> = {
   'way/573456820': { height: 12.4, roof: 11.6, far: 0x9c4a42, build: collectorate },
-  'way/268854344': { height: 17.6, roof: 15.25, far: 0xa8705a, build: monihar },
   'relation/8158971#0': { height: 6, roof: 5.3, far: 0xa06250, build: station },
   'way/573402549': { height: 10.6, roof: 10.25, far: 0xc4c2bb, build: zillaSchool },
   'way/270534184': { height: 9.3, roof: 8.65, far: 0xcfc4b9, build: library },
@@ -527,7 +467,7 @@ export const LANDMARKS: Record<string, Landmark> = {
   ...PALBARI_ROAD,
   ...ARABPUR_ROAD,
   ...AIRPORT_ROAD,
-  ...BYPASS_ROAD, ...CHANCHRA_ROAD,
+  ...BYPASS_ROAD, ...CHANCHRA_ROAD, ...RN_ROAD, ...MONIHAR, ...RAIL_ROAD, ...NEW_MARKET_ROAD,
   'relation/19956261#0': { height: 12.4, roof: 12.05, far: 0xa9bcc6, build: educationBoard },
 };
 

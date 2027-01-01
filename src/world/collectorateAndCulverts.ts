@@ -245,6 +245,9 @@ export function buildCollectorateAndCulverts(
     }
   }
 
+  const painted = [[23.17194, 89.22012], [23.17592, 89.20655]].map(([lat, lon]) => projection.project(lat, lon));
+  const paintRed = new THREE.MeshStandardMaterial({ color: 0x8a2a24, roughness: 0.85 });
+  const paintYellow = new THREE.MeshStandardMaterial({ color: 0xe0a82a, roughness: 0.85 });
   for (const road of corridors) {
     if (road.tier === 'path') continue;
     for (let i = 1; i < road.points.length; i++) {
@@ -280,6 +283,15 @@ export function buildCollectorateAndCulverts(
           const cx = mx - uz * edgeOffset * side;
           const cz = mz + ux * edgeOffset * side;
           parts.add('culvert abutment', cube, culvertWallMat, cx, -0.55, cz, span, 1.68, 0.52, railYaw);
+          if (road.tier === 'major' && painted.some((p) => Math.hypot(p.x - mx, p.z - mz) < 110)) {
+            // Both bridges of the New Market bypass wear red and yellow bands
+            const bands = Math.max(2, Math.round(span / 0.9));
+            for (let k = 0; k < bands; k++) {
+              const along = ((k + 0.5) / bands - 0.5) * span;
+              parts.add(k % 2 ? 'culvert parapet red' : 'culvert parapet yellow', cube, k % 2 ? paintRed : paintYellow, cx + ux * along, 0.72, cz + uz * along, span / bands, 0.96, 0.34, railYaw);
+            }
+            continue;
+          }
           parts.add('culvert parapet', cube, concreteMat, cx, 0.54, cz, span, 0.56, 0.38, railYaw);
           parts.add('culvert rail', cube, ironMat, cx, 1.12, cz, span, 0.09, 0.09, railYaw);
           parts.add('culvert post', cube, ironMat, cx, 0.92, cz, 0.13, 0.42, 0.13, railYaw);
